@@ -1,10 +1,12 @@
 {
   "name": "OrbitCycleBot",
   "private": true,
+  "type": "module",
   "devDependencies": {
     "@tgcloud/cli": "^0.2.0"
   },
   "scripts": {
+    "test": "node --test tests_tgcloud/",
     "deploy": "tgcloud push",
     "status": "tgcloud status",
     "run": "tgcloud run"

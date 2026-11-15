@@ -44,7 +44,7 @@ import {
 } from '../lib/cycle.js';
 import { getTimezoneForHour } from '../lib/timezone.js';
 import { getCatchUpBanners } from '../lib/reminders.js';
-import { formatSafeErrorLog } from '../lib/errors.js';
+import { formatSafeErrorLog, formatGenericError } from '../lib/errors.js';
 import { canRouteCallback } from '../lib/callback_router.js';
 
 export default async function (callbackQuery, ctx) {
@@ -649,7 +649,7 @@ export default async function (callbackQuery, ctx) {
     try {
       await api.sendMessage({
         chat_id: chatId,
-        text: MESSAGES.error_generic,
+        text: formatGenericError(err),
         parse_mode: 'HTML',
       });
     } catch {

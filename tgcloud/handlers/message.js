@@ -31,7 +31,7 @@ import { resolveCityToTimezone } from '../lib/timezone.js';
 import { MESSAGES, DISCLAIMER_SHORT, escapeHtml } from '../lib/strings.js';
 import { renderStep } from '../lib/onboarding.js';
 import { renderStatusCard } from './callback_query.js';
-import { formatSafeErrorLog } from '../lib/errors.js';
+import { formatSafeErrorLog, formatGenericError } from '../lib/errors.js';
 
 export default async function (message, ctx) {
   if (!message || !message.chat) return;
@@ -379,7 +379,7 @@ export default async function (message, ctx) {
     try {
       await api.sendMessage({
         chat_id: chatId,
-        text: MESSAGES.error_generic,
+        text: formatGenericError(err),
         parse_mode: 'HTML',
       });
     } catch {
