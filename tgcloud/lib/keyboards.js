@@ -3,17 +3,6 @@
 import { addDays, formatDisplayDate, formatISODate, parseISODate } from './cycle.js';
 import { COMMON_CITIES } from './timezone.js';
 
-export function consentKeyboard() {
-  return {
-    inline_keyboard: [
-      [
-        { text: '✅ I Agree & Continue', callback_data: 'consent_agree' },
-        { text: '❌ Decline', callback_data: 'consent_decline' },
-      ],
-    ],
-  };
-}
-
 export function privacyKeyboard() {
   return {
     inline_keyboard: [

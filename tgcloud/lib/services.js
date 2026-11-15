@@ -4,6 +4,7 @@ import { db } from 'sdk';
 import { eq, and } from 'sdk/db';
 import { users, periods, dailyLogs } from '../schema.js';
 import { parseISODate, diffDays, formatISODate } from './cycle.js';
+import { DomainError, ERROR_CODES } from './errors.js';
 
 export function getUserToday(user) {
   try {
@@ -44,6 +45,7 @@ export async function setUserCyclePrefs(user, prefs) {
   const updateObj = {};
   if (prefs.typicalCycleLength !== undefined) updateObj.typicalCycleLength = prefs.typicalCycleLength;
   if (prefs.isApproximatePeriod !== undefined) updateObj.isApproximatePeriod = prefs.isApproximatePeriod;
+  if (prefs.isApproximateTz !== undefined) updateObj.isApproximateTz = prefs.isApproximateTz;
   if (prefs.predictionsPaused !== undefined) updateObj.predictionsPaused = prefs.predictionsPaused;
   if (prefs.remindersOn !== undefined) updateObj.remindersOn = prefs.remindersOn;
   if (prefs.fertileMsgsOn !== undefined) updateObj.fertileMsgsOn = prefs.fertileMsgsOn;
@@ -66,9 +68,13 @@ export async function grantConsent(user, version = '1.0') {
   user.consentVersion = version;
 }
 
-export async function updateTimezone(user, tz) {
-  await db.update(users).set({ tz }).where(eq(users.id, user.id)).run();
+export async function updateTimezone(user, tz, isApproximate = false) {
+  await db.update(users).set({
+    tz,
+    isApproximateTz: isApproximate,
+  }).where(eq(users.id, user.id)).run();
   user.tz = tz;
+  user.isApproximateTz = isApproximate;
 }
 
 export async function getUserPeriods(userId) {
@@ -82,7 +88,7 @@ export async function logPeriodStart(user, startDate, options = {}) {
   const today = getUserToday(user);
 
   if (startDate > today) {
-    throw new Error('Period start date cannot be in the future.');
+    throw new DomainError(ERROR_CODES.FUTURE_DATE, 'Period start date cannot be in the future.');
   }
 
   const existing = await getUserPeriods(user.id);
@@ -93,7 +99,7 @@ export async function logPeriodStart(user, startDate, options = {}) {
     }
     const pEnd = p.endDate || p.startDate;
     if (startDate >= p.startDate && startDate <= pEnd) {
-      throw new Error(`Date ${startDate} falls inside an existing period (${p.startDate} to ${pEnd}).`);
+      throw new DomainError(ERROR_CODES.OVERLAPPING_ENTRY, 'Selected date falls inside an existing period.');
     }
   }
 
@@ -128,12 +134,12 @@ export async function logPeriodStart(user, startDate, options = {}) {
 export async function logPeriodEnd(user, endDate, periodId = null) {
   const today = getUserToday(user);
   if (endDate > today) {
-    throw new Error('Period end date cannot be in the future.');
+    throw new DomainError(ERROR_CODES.FUTURE_DATE, 'Period end date cannot be in the future.');
   }
 
   const existing = await getUserPeriods(user.id);
   if (existing.length === 0) {
-    throw new Error('No period has been logged yet to end.');
+    throw new DomainError(ERROR_CODES.RECORD_NOT_FOUND, 'No period has been logged yet to end.');
   }
 
   let target = null;
@@ -145,18 +151,18 @@ export async function logPeriodEnd(user, endDate, periodId = null) {
   }
 
   if (!target) {
-    throw new Error('Could not find period to end.');
+    throw new DomainError(ERROR_CODES.RECORD_NOT_FOUND, 'Could not find period to end.');
   }
 
   if (endDate < target.startDate) {
-    throw new Error(`End date (${endDate}) cannot be earlier than start date (${target.startDate}).`);
+    throw new DomainError(ERROR_CODES.INVALID_DURATION, 'End date cannot be earlier than start date.');
   }
 
   const successors = existing.filter((p) => p.startDate > target.startDate);
   if (successors.length > 0) {
     const nextP = successors[0];
     if (endDate >= nextP.startDate) {
-      throw new Error(`End date (${endDate}) overlaps with next period starting on ${nextP.startDate}.`);
+      throw new DomainError(ERROR_CODES.OVERLAPPING_ENTRY, 'End date overlaps with next period.');
     }
   }
 
@@ -179,7 +185,7 @@ export async function getDailyLog(userId, logDate) {
 export async function upsertDailyLog(user, logDate, data) {
   const today = getUserToday(user);
   if (logDate > today) {
-    throw new Error('Cannot log symptoms for future dates.');
+    throw new DomainError(ERROR_CODES.FUTURE_DATE, 'Cannot log symptoms for future dates.');
   }
 
   const existing = await getDailyLog(user.id, logDate);
@@ -218,6 +224,7 @@ export async function exportUserData(user) {
     userProfile: {
       telegramId: user.tgId,
       timezone: user.tz,
+      isApproximateTz: Boolean(user.isApproximateTz),
       language: user.lang,
       consentAt: user.consentAt,
       consentVersion: user.consentVersion,

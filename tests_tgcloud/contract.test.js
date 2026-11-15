@@ -2,75 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as keyboards from '../tgcloud/lib/keyboards.js';
+import { canRouteCallback, CALLBACK_ROUTES } from '../tgcloud/lib/callback_router.js';
 
-/**
- * Validates whether callback_data is handled by callback_query.js router.
- */
-function isHandled(callbackData) {
-  if (typeof callbackData !== 'string') return false;
+test('CONTRACT TEST — Real router table is imported and covers all keyboard buttons', () => {
+  assert(Array.isArray(CALLBACK_ROUTES) && CALLBACK_ROUTES.length >= 20, 'Real CALLBACK_ROUTES must be loaded');
 
-  // Exact matches
-  const exact = new Set([
-    'deldata_yes',
-    'deldata_no',
-    'confirm_deldata',
-    'cancel_deldata',
-    'menu:delete_data',
-    'set_tz',
-    'toggle_reminders',
-    'toggle_fertile',
-    'toggle_teen',
-    'toggle_pregnancy',
-    'log_close',
-    'menu:log_period',
-    'menu:status',
-    'menu:settings',
-    'consent_agree',
-    'consent_decline',
-  ]);
-  if (exact.has(callbackData)) return true;
-
-  // Prefix matches
-  const prefixes = [
-    'log_flow:',
-    'logflow_',
-    'log_symptoms:',
-    'logsymptom_',
-    'log_mood:',
-    'logmood_',
-    'log_back:',
-    'pstart_',
-    'pend_',
-  ];
-  if (prefixes.some((p) => callbackData.startsWith(p))) return true;
-
-  // Onboarding namespaced matches (ob:*)
-  if (callbackData.startsWith('ob:')) {
-    const parts = callbackData.split(':');
-    const action = parts[1];
-    const validActions = new Set([
-      'back',
-      'welcome',
-      'consent',
-      'age',
-      'tz',
-      'tz_set',
-      'tz_hour',
-      'pdate',
-      'cal_nav',
-      'cal',
-      'pdate_pick',
-      'approx',
-      'clen',
-      'remind',
-    ]);
-    if (validActions.has(action)) return true;
-  }
-
-  return false;
-}
-
-test('CONTRACT TEST — All keyboard buttons emit callback_data <= 64 bytes with active handler', () => {
   const mockUser = {
     tz: 'Europe/Berlin',
     remindersOn: true,
@@ -79,13 +15,14 @@ test('CONTRACT TEST — All keyboard buttons emit callback_data <= 64 bytes with
     isPregnant: false,
   };
 
-  const keyboardInstances = [
-    keyboards.consentKeyboard(),
+  // Exercise dynamic keyboards with varied parameters
+  const dynamicKeyboards = [
     keyboards.privacyKeyboard(),
     keyboards.ageBandKeyboard(),
     keyboards.citySelectionKeyboard(),
     keyboards.timeSelectionKeyboard(),
     keyboards.timezoneConfirmKeyboard('Europe/Berlin'),
+    keyboards.timezoneConfirmKeyboard('America/New_York'),
     keyboards.periodDateKeyboard(),
     keyboards.approxDateKeyboard(),
     keyboards.cycleLengthKeyboard(),
@@ -94,22 +31,31 @@ test('CONTRACT TEST — All keyboard buttons emit callback_data <= 64 bytes with
     keyboards.settingsKeyboard(mockUser),
     keyboards.settingsKeyboard({ ...mockUser, isTeen: true, remindersOn: false, isPregnant: true }),
     keyboards.confirmationKeyboard('deldata'),
+    keyboards.welcomeKeyboard(),
+
+    // Dynamic quick dates & recent dates across various anchor dates
     keyboards.quickDateKeyboard('pstart', '2026-11-16'),
     keyboards.quickDateKeyboard('pend', '2026-11-16'),
     keyboards.recentDatesKeyboard('pstart', '2026-11-16', 7),
-    keyboards.recentDatesKeyboard('pend', '2026-11-16', 7),
+    keyboards.recentDatesKeyboard('pend', '2026-11-16', 14),
+
+    // Dynamic logging cards
     keyboards.dailyLogMenuKeyboard('2026-11-16', null),
-    keyboards.dailyLogMenuKeyboard('2026-11-16', { flow: 'medium', symptoms: ['cramps'], mood: 'calm' }),
+    keyboards.dailyLogMenuKeyboard('2026-11-16', { flow: 'medium', symptoms: ['cramps', 'fatigue'], mood: 'calm' }),
     keyboards.flowKeyboard('2026-11-16'),
     keyboards.symptomsKeyboard('2026-11-16', ['cramps']),
     keyboards.moodKeyboard('2026-11-16', 'calm'),
-    keyboards.calendarKeyboard(2026, 11, '2026-11-16'),
-    keyboards.welcomeKeyboard(),
+
+    // Dynamic calendar across multiple years and months
+    keyboards.calendarKeyboard(2025, 1, '2025-01-15'),
+    keyboards.calendarKeyboard(2025, 12, '2025-12-31'),
+    keyboards.calendarKeyboard(2024, 2, '2024-02-28'), // leap year
+    keyboards.calendarKeyboard(2026, 6, '2026-06-15'),
   ];
 
   let totalButtonsInspected = 0;
 
-  for (const kb of keyboardInstances) {
+  for (const kb of dynamicKeyboards) {
     assert(kb.inline_keyboard != null, 'Keyboard must have inline_keyboard array');
     for (const row of kb.inline_keyboard) {
       for (const btn of row) {
@@ -124,36 +70,33 @@ test('CONTRACT TEST — All keyboard buttons emit callback_data <= 64 bytes with
           `callback_data "${btn.callback_data}" exceeds 64 bytes (${byteLen} bytes) on button "${btn.text}"`
         );
 
-        // Contract: Every button emitted by keyboards.js MUST have a handler in callback router
+        // CONTRACT: Uses real imported canRouteCallback from tgcloud/lib/callback_router.js
         assert(
-          isHandled(btn.callback_data),
-          `Missing callback handler for callback_data: "${btn.callback_data}" on button "${btn.text}"`
+          canRouteCallback(btn.callback_data),
+          `Missing callback route in real router for: "${btn.callback_data}" on button "${btn.text}"`
         );
       }
     }
   }
 
-  assert(totalButtonsInspected >= 80, `Expected at least 80 buttons inspected, got ${totalButtonsInspected}`);
+  assert(totalButtonsInspected >= 150, `Expected at least 150 buttons inspected across dynamic cases, got ${totalButtonsInspected}`);
 });
 
-test('REGRESSION TEST for Defect #1 — /delete_my_data buttons match callback handler', () => {
+test('REGRESSION TEST for Defect #1 — /delete_my_data buttons match real router', () => {
   const kb = keyboards.confirmationKeyboard('deldata');
   const buttons = kb.inline_keyboard.flat();
 
   const yesBtn = buttons.find((b) => b.text.includes('Yes'));
   const noBtn = buttons.find((b) => b.text.includes('Cancel'));
 
-  assert(yesBtn != null, 'Yes button must exist in confirmationKeyboard("deldata")');
-  assert(noBtn != null, 'No button must exist in confirmationKeyboard("deldata")');
-
   assert.equal(yesBtn.callback_data, 'deldata_yes');
   assert.equal(noBtn.callback_data, 'deldata_no');
 
-  assert.equal(isHandled(yesBtn.callback_data), true, 'deldata_yes must be handled');
-  assert.equal(isHandled(noBtn.callback_data), true, 'deldata_no must be handled');
+  assert.equal(canRouteCallback(yesBtn.callback_data), true, 'deldata_yes must be routed');
+  assert.equal(canRouteCallback(noBtn.callback_data), true, 'deldata_no must be routed');
 });
 
-test('REGRESSION TEST for Defect #2 — All settings menu buttons have active handlers', () => {
+test('REGRESSION TEST for Defect #2 — All settings menu buttons match real router', () => {
   const kb = keyboards.settingsKeyboard({
     tz: 'UTC',
     remindersOn: true,
@@ -175,6 +118,6 @@ test('REGRESSION TEST for Defect #2 — All settings menu buttons have active ha
   for (const expected of expectedCallbacks) {
     const btn = buttons.find((b) => b.callback_data === expected);
     assert(btn != null, `Settings button for ${expected} must exist`);
-    assert.equal(isHandled(btn.callback_data), true, `Handler must exist for ${expected}`);
+    assert.equal(canRouteCallback(btn.callback_data), true, `Route must exist for ${expected}`);
   }
 });

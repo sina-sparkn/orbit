@@ -44,6 +44,8 @@ import {
 } from '../lib/cycle.js';
 import { getTimezoneForHour } from '../lib/timezone.js';
 import { getCatchUpBanners } from '../lib/reminders.js';
+import { formatSafeErrorLog } from '../lib/errors.js';
+import { canRouteCallback } from '../lib/callback_router.js';
 
 export default async function (callbackQuery, ctx) {
   if (!callbackQuery || !callbackQuery.message) return;
@@ -64,13 +66,21 @@ export default async function (callbackQuery, ctx) {
       return;
     }
 
+    if (!canRouteCallback(data)) {
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: 'This button action is no longer active.',
+      });
+      return;
+    }
+
     await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
     const user = await getOrCreateUser(tgId);
 
     // ----------------------------------------------------
     // 1. Data Deletion Confirmation Handlers (Item 1)
     // ----------------------------------------------------
-    if (data === 'deldata_yes' || data === 'confirm_deldata') {
+    if (data === 'deldata_yes') {
       await deleteUserData(user);
       await api.editMessageText({
         chat_id: chatId,
@@ -81,7 +91,7 @@ export default async function (callbackQuery, ctx) {
       return;
     }
 
-    if (data === 'deldata_no' || data === 'cancel_deldata') {
+    if (data === 'deldata_no') {
       await api.editMessageText({
         chat_id: chatId,
         message_id: messageId,
@@ -398,16 +408,22 @@ export default async function (callbackQuery, ctx) {
 
       // Direct Timezone Set
       if (action === 'tz_set') {
-        await updateTimezone(user, arg);
+        await updateTimezone(user, arg, false);
         await updateOnboardingStep(user, 'period_date');
         await renderStep('period_date', user, chatId);
         return;
       }
 
-      // Fallback hour set
+      // Fallback hour set (Item 5: flags isApproximateTz and informs user)
       if (action === 'tz_hour') {
-        const resolvedTz = getTimezoneForHour(parseInt(arg, 10));
-        await updateTimezone(user, resolvedTz);
+        const hour = parseInt(arg, 10);
+        const resolvedTz = getTimezoneForHour(hour);
+        await updateTimezone(user, resolvedTz, true);
+        await api.sendMessage({
+          chat_id: chatId,
+          text: `ℹ️ <i>Timezone set to ~${escapeHtml(resolvedTz)} based on your current hour. Reminders or dates may shift by an hour during daylight-saving transitions. You can choose an exact city in /settings anytime.</i>`,
+          parse_mode: 'HTML',
+        });
         await updateOnboardingStep(user, 'period_date');
         await renderStep('period_date', user, chatId);
         return;
@@ -510,7 +526,8 @@ export default async function (callbackQuery, ctx) {
           return;
         }
         if (arg === 'irregular') {
-          await setUserCyclePrefs(user, { typicalCycleLength: 28 });
+          // When irregular, we do NOT set typicalCycleLength to an assumed number
+          await setUserCyclePrefs(user, { typicalCycleLength: null });
           await updateOnboardingStep(user, 'reminders');
           await renderStep('reminders', user, chatId);
           return;
@@ -538,8 +555,19 @@ export default async function (callbackQuery, ctx) {
     }
 
     // ----------------------------------------------------
-    // 6. Direct Period Quick Logging Callbacks
+    // 6. Direct Period Quick Logging Callbacks (Consent Guarded)
     // ----------------------------------------------------
+    if (data.startsWith('pstart_') || data.startsWith('pend_')) {
+      if (!user.consentAt) {
+        await api.sendMessage({
+          chat_id: chatId,
+          text: 'Please start with /start to review privacy and provide consent before logging period data.',
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+    }
+
     if (data.startsWith('pstart_')) {
       const dateISO = data.slice(7);
       if (dateISO === 'custom') {
@@ -573,7 +601,7 @@ export default async function (callbackQuery, ctx) {
         await api.editMessageText({
           chat_id: chatId,
           message_id: messageId,
-          text: `⚠️ ${escapeHtml(err.message)}`,
+          text: `⚠️ ${escapeHtml(err.userMessage || 'Could not log period start.')}`,
           parse_mode: 'HTML',
         });
       }
@@ -595,7 +623,6 @@ export default async function (callbackQuery, ctx) {
       }
 
       try {
-        // Fix for Item 4: service returns { period, warning }
         const { period, warning } = await logPeriodEnd(user, dateISO);
         let replyText = `✅ Period end logged for <b>${formatDisplayDate(parseISODate(period.endDate))}</b>.`;
         if (warning) {
@@ -611,14 +638,14 @@ export default async function (callbackQuery, ctx) {
         await api.editMessageText({
           chat_id: chatId,
           message_id: messageId,
-          text: `⚠️ ${escapeHtml(err.message)}`,
+          text: `⚠️ ${escapeHtml(err.userMessage || 'Could not log period end.')}`,
           parse_mode: 'HTML',
         });
       }
       return;
     }
   } catch (err) {
-    console.error('[CallbackQuery Error]', err.message);
+    console.error(formatSafeErrorLog('callback_query', err));
     try {
       await api.sendMessage({
         chat_id: chatId,

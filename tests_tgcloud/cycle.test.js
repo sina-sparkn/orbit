@@ -103,6 +103,25 @@ test('Cycle Math — Teen mode uses 21–45 day physiological norm window', () =
   assert.equal(teenStats.isRegular, true); // 42 <= 45 teen max
 });
 
+test('Cycle Math — Irregular cycle setting does NOT shrink toward 28 or any number', () => {
+  // 1 observed cycle: 38 days; user selected irregular (userTypicalLength = null)
+  const dates1 = [
+    parseISODate('2025-01-01'),
+    parseISODate('2025-02-08'), // 38 days
+  ];
+  const stats1 = computeCycleStats(dates1, { userTypicalLength: null });
+  assert.equal(stats1.typicalLength, 38, 'Must not shrink toward 28 when user marked irregular/null');
+
+  // 2 observed cycles: 36, 40 (mean 38); user selected irregular (userTypicalLength = null)
+  const dates2 = [
+    parseISODate('2025-01-01'),
+    parseISODate('2025-02-06'), // 36 days
+    parseISODate('2025-03-18'), // 40 days
+  ];
+  const stats2 = computeCycleStats(dates2, { userTypicalLength: null });
+  assert.equal(stats2.typicalLength, 38, 'Must equal observed mean without shrinking toward 28');
+});
+
 test('Cycle Math — Invariants: ovulation strictly precedes next period & fertile window is valid', () => {
   // Test across varied cycle lengths (21 to 45 days)
   for (const cycleLen of [21, 24, 28, 32, 35, 40, 45]) {

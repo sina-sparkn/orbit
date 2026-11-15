@@ -4,6 +4,7 @@ export const users = table('users', {
   id:                 integer('id').primaryKey({ autoIncrement: true }),
   tgId:               integer('tg_id').unique().notNull(),
   tz:                 text('tz').default('UTC'),
+  isApproximateTz:    boolean('is_approx_tz').default(false),
   lang:               text('lang').default('en'),
   consentAt:          text('consent_at'),
   consentVersion:     text('consent_version'),

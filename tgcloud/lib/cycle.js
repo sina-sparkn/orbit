@@ -162,29 +162,28 @@ export function computeCycleStats(periodsInput, options = {}) {
 
   const prior = userTypicalLength && userTypicalLength >= 20 && userTypicalLength <= 60
     ? userTypicalLength
-    : 28.0;
+    : null;
 
-  let typical = prior;
+  let typical = prior || 28.0;
   let median = null;
   let mean = null;
   let spread = 5.0;
 
   if (n === 0) {
-    typical = prior;
+    typical = prior || 28.0;
     spread = 5.0;
   } else if (n === 1) {
     mean = recentValid[0];
     median = recentValid[0];
-    // Shrinkage towards prior for 1 cycle (50/50 blend)
-    typical = (0.5 * recentValid[0]) + (0.5 * prior);
+    // If user specified a prior typical length, shrink toward it; if irregular/null, use pure observed length
+    typical = prior != null ? (0.5 * recentValid[0]) + (0.5 * prior) : recentValid[0];
     spread = 4.0;
   } else if (n === 2) {
     const sum = recentValid[0] + recentValid[1];
     mean = sum / 2;
-    const sortedSlice = [...recentValid].sort((a, b) => a - b);
     median = mean;
-    // Shrinkage towards prior for 2 cycles (70/30 blend)
-    typical = (0.7 * mean) + (0.3 * prior);
+    // If user specified a prior typical length, shrink toward it; if irregular/null, use pure observed length
+    typical = prior != null ? (0.7 * mean) + (0.3 * prior) : mean;
     spread = Math.max(2.0, Math.abs(recentValid[0] - recentValid[1]) / 2);
   } else {
     const sum = recentValid.reduce((acc, val) => acc + val, 0);
@@ -240,7 +239,7 @@ export function predictCycle(periodsInput, options = {}) {
     lutealDays = 13,
     isTeen = false,
     isPregnant = false,
-    userTypicalLength = 28,
+    userTypicalLength = null,
     isApproximate = false,
   } = options;
 

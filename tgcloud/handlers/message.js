@@ -31,6 +31,7 @@ import { resolveCityToTimezone } from '../lib/timezone.js';
 import { MESSAGES, DISCLAIMER_SHORT, escapeHtml } from '../lib/strings.js';
 import { renderStep } from '../lib/onboarding.js';
 import { renderStatusCard } from './callback_query.js';
+import { formatSafeErrorLog } from '../lib/errors.js';
 
 export default async function (message, ctx) {
   if (!message || !message.chat) return;
@@ -374,7 +375,7 @@ export default async function (message, ctx) {
       await renderStep(user.onboardingStep, user, chatId, true);
     }
   } catch (err) {
-    console.error('[MessageHandler Error]', err.message);
+    console.error(formatSafeErrorLog('message', err));
     try {
       await api.sendMessage({
         chat_id: chatId,

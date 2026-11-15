@@ -1,60 +1,78 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
+import * as schema from '../tgcloud/schema.js';
+import { db, Table } from 'sdk/db';
+import { deleteUserData } from '../tgcloud/lib/services.js';
 import { MESSAGES } from '../tgcloud/lib/strings.js';
 
-test('Erasure — Data erasure cascade deletes child records before user parent record', async () => {
-  // Simulating the application database state
-  const mockDbState = {
-    users: [{ id: 42, tgId: 1001, tz: 'Europe/Berlin' }],
-    periods: [
-      { id: 1, userId: 42, startDate: '2025-01-01', endDate: '2025-01-05' },
-      { id: 2, userId: 42, startDate: '2025-01-29', endDate: '2025-02-02' },
-    ],
-    dailyLogs: [
-      { id: 10, userId: 42, logDate: '2025-01-01', flow: 'medium', symptoms: ['cramps'] },
-      { id: 11, userId: 42, logDate: '2025-01-02', flow: 'light', symptoms: [] },
-    ],
+test('Erasure — Schema-driven verification: all exported tables with user data are cleared by deleteUserData', async () => {
+  // Discover all tables exported from tgcloud/schema.js
+  const exportedTables = Object.entries(schema)
+    .filter(([_, val]) => val instanceof Table || (val && val._name))
+    .map(([key, tableObj]) => ({
+      exportKey: key,
+      tableName: tableObj._name,
+      tableObj,
+      hasUserId: 'userId' in tableObj || 'userId' in tableObj._columns,
+      isUserTable: tableObj._name === 'users',
+    }));
+
+  assert(exportedTables.length >= 3, `Expected at least 3 tables in schema.js, found ${exportedTables.length}`);
+
+  // Spy on db.delete calls during deleteUserData execution
+  const deletedTables = [];
+  const origDelete = db.delete;
+
+  db.delete = function (tableTarget) {
+    const tableName = tableTarget._name;
+    return {
+      where: (condition) => {
+        deletedTables.push({
+          tableName,
+          condition,
+        });
+        return {
+          run: async () => ({ rowsAffected: 1 }),
+        };
+      },
+    };
   };
 
-  const deletionLog = [];
-
-  // Mock implementation representing deleteUserData in services.js
-  async function performCascadingDeletion(user) {
-    // 1. Delete daily logs (children)
-    deletionLog.push('delete:daily_logs');
-    mockDbState.dailyLogs = mockDbState.dailyLogs.filter((l) => l.userId !== user.id);
-
-    // 2. Delete periods (children)
-    deletionLog.push('delete:periods');
-    mockDbState.periods = mockDbState.periods.filter((p) => p.userId !== user.id);
-
-    // 3. Delete user (parent)
-    deletionLog.push('delete:users');
-    mockDbState.users = mockDbState.users.filter((u) => u.id !== user.id);
+  try {
+    const testUser = { id: 42, tgId: 9999 };
+    await deleteUserData(testUser);
+  } finally {
+    db.delete = origDelete;
   }
 
-  const userToDelete = mockDbState.users[0];
-  await performCascadingDeletion(userToDelete);
+  // Schema-driven check: Every exported table linked to a user MUST be explicitly deleted
+  for (const tableEntry of exportedTables) {
+    const wasDeleted = deletedTables.some((d) => d.tableName === tableEntry.tableName);
+    assert(
+      wasDeleted,
+      `SCHEMA CONTRACT VIOLATION: Table "${tableEntry.tableName}" is exported in schema.js but is NOT cleared in deleteUserData!`
+    );
+  }
 
-  // Assert deletion order: children first, parent last (FK integrity rule)
-  assert.deepEqual(deletionLog, [
-    'delete:daily_logs',
-    'delete:periods',
-    'delete:users',
-  ]);
+  // Integrity check: Child tables (with userId) must be deleted BEFORE the parent users table
+  const userDeleteIndex = deletedTables.findIndex((d) => d.tableName === 'users');
+  assert(userDeleteIndex !== -1, 'users table must be deleted');
 
-  // Assert zero residual data
-  const remainingLogs = mockDbState.dailyLogs.filter((l) => l.userId === 42);
-  const remainingPeriods = mockDbState.periods.filter((p) => p.userId === 42);
-  const remainingUsers = mockDbState.users.filter((u) => u.id === 42);
+  for (let i = 0; i < userDeleteIndex; i++) {
+    const childTable = deletedTables[i].tableName;
+    assert.notEqual(childTable, 'users', 'Children must be deleted before users');
+  }
 
-  assert.equal(remainingLogs.length, 0, 'No daily logs must remain after erasure');
-  assert.equal(remainingPeriods.length, 0, 'No periods must remain after erasure');
-  assert.equal(remainingUsers.length, 0, 'User record must be removed after erasure');
+  // Confirm condition targets user id 42
+  for (const del of deletedTables) {
+    const cond = del.condition;
+    assert.equal(cond.op, 'eq', `Delete on ${del.tableName} must use eq condition`);
+    assert.equal(cond.b, 42, `Delete on ${del.tableName} must filter by user.id`);
+  }
 });
 
-test('Erasure — Messages confirmation copy is explicit and irreversible', () => {
+test('Erasure — Confirmation copy is explicit, uncompromising, and irreversible', () => {
   assert(MESSAGES.delete_confirm.includes('irreversibly erase'));
   assert(MESSAGES.delete_confirm.includes('Zero residual data will remain'));
   assert.equal(MESSAGES.delete_done, 'All your data has been permanently deleted. Goodbye.');
