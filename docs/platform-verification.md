@@ -66,20 +66,19 @@ Tested and verified via `api.<method>` inside the cloud runner:
 
 ---
 
-## 4. Reminders Architecture: Options, Trade-offs & Recommendation
+## 4. Reminders Architecture: Options, Trade-offs & Decision
 
-Currently, reminder configurations (`remindersOn`, `remindTime`, `remindDaysBefore`) exist in the database, but because TGCloud lacks a built-in scheduler, no background job dispatches them.
+Because TGCloud has no built-in scheduler, stored reminder preferences (`remindersOn`, `remindTime`, `remindDaysBefore`) cannot be autonomously fired by the platform.
 
-We evaluate 4 options:
+### Platform Constraint on Endpoints:
+TGCloud endpoints (`endpoints/<name>.js`) require platform-verified Telegram Mini App `initData` (`ctx.initData`). Calls without valid Telegram init data receive an immediate HTTP 401 from the platform. Consequently, an external cron service cannot directly call a TGCloud endpoint to trigger actions.
 
-| Option | Description | Pros | Cons |
-|---|---|---|---|
-| **Option 1: External Cron Ping** | An external cron trigger (e.g., Cloudflare Worker cron, GitHub Actions, or cron-job.org) issues an authorized `POST /api/send_reminders` call to TGCloud. | Fully automated, triggers proactive push messages at scheduled time. | Requires external infrastructure outside TGCloud. |
-| **Option 2: Catch-Up on Next Interaction** | When a user interacts with the bot (`/start`, `/status`, or any tap), check if a reminder or late-period alert was due and present it as a notice card. | Pure TGCloud, 100% self-contained, no external infra. | Not a proactive push reminder; only seen when user returns to the bot. |
-| **Option 3: Mini App Web Push** | Schedule notifications through browser/Mini App service workers. | Client-side control. | Poor Telegram webview background service worker push support across iOS/Android. |
-| **Option 4: Dual Approach (Recommended)** | **(1)** Clean and honest UI: Relabel reminder preferences in bot UI so we don't falsely promise proactive scheduled push alerts while on serverless. **(2)** Implement catch-up alerts on next interaction. **(3)** Implement idempotent `endpoints/send_reminders.js` with `reminders_sent` deduplication table, ready for an external webhook trigger whenever configured. | Honest user expectations, robust internal reminder logic, zero deceptive copy, future-proof. | Bot chat push notifications remain dormant until external webhook is connected. |
+### Evaluated Options & Trade-offs:
+1. **External Webhook to TGCloud Endpoint:** Incompatible with platform security model; external requests lack valid Telegram `initData` and are rejected with 401.
+2. **Catch-Up on Next User Interaction:** Pure TGCloud, 100% self-contained, but only delivers messages when the user opens the bot.
+3. **Proactive Cloudflare Worker with Cron Trigger (Selected for Phase 3):** A dedicated Cloudflare Worker with a Cron Trigger and D1 database holds schedule timestamps and calls Telegram's `sendMessage` directly, authorized via HMAC signature from the bot when schedules change.
 
-### Recommended Action Plan:
-1. **Relabel Reminder UI (Phase 1 & 2):** In onboarding and `/settings`, present reminders as cycle alerts / status heads-up, or state clearly: *"Periodic notifications require an active trigger"*.
-2. **Implement Catch-Up Alerts:** When loading `/status` or `/start`, if a period is predicted in $\le 2$ days or is late, show a proactive notification banner at the top of the message.
-3. **Build the Dispatch Infrastructure:** Implement the `reminders_sent` deduplication table, timezone/DST-aware calculation, and `endpoints/send_reminders.js` so that connecting an external scheduler requires zero code changes.
+### Architecture Decision:
+- **Phase 1 & 2:** Reminders are **catch-up banners only** displayed upon opening the bot (`/start`, `/status`, and home card). In settings and onboarding, the reminder option is explicitly labelled: **"Heads-up when I open the bot"** so we never promise push notifications that the serverless platform cannot autonomously deliver.
+- **Phase 3:** Dedicated Cloudflare Worker + Cron Trigger relay for proactive scheduled push delivery.
+
