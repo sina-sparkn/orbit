@@ -8,4 +8,4 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "orbit-relay-d1"
-database_id = "placeholder-replace-with-d1-id"
+database_id = "07223123-2270-4dc4-8d4f-49e60d0b01db"

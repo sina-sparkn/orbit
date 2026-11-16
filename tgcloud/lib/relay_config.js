@@ -1,8 +1,7 @@
 // tgcloud/lib/relay_config.js — Configuration for Cloudflare Worker proactive reminder relay.
-// Zero secrets are hardcoded here by default. Update with your deployed worker URL and secret,
-// or run `node scripts/gen-relay-secret.mjs` to configure automatically.
+// Generated on 2026-11-16T12:52:21.137Z
 
 export const RELAY_CONFIG = {
-  url: '',
-  secret: '',
+  url: 'https://orbit-reminder-relay.sinsinsinsub.workers.dev',
+  secret: 'f0cb1d269e34db26458a2209550d2a643fca5702c75cb87ae2887cd01647352b',
 };
