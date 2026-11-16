@@ -11,7 +11,8 @@ import {
   recordProcessedUpdate,
 } from '../lib/services.js';
 import { resolveCityToTimezone } from '../lib/timezone.js';
-import { MESSAGES, escapeHtml, formatDisplayDate } from '../lib/i18n.js';
+import { MESSAGES, escapeHtml } from '../lib/i18n.js';
+import { formatDisplayDate } from '../lib/cycle.js';
 import { renderStep } from '../lib/onboarding.js';
 import { handleCommand } from '../lib/command_router.js';
 import { formatDailyLogCard } from '../lib/ui.js';

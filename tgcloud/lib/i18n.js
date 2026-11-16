@@ -1,8 +1,9 @@
 // tgcloud/lib/i18n.js — Centralized text, clinical copy, disclaimers, and UI labels.
 
 import { MESSAGES, DISCLAIMER_SHORT, escapeHtml } from './strings.js';
+import { formatDisplayDate, formatDateRange } from './cycle.js';
 
-export { MESSAGES, DISCLAIMER_SHORT, escapeHtml };
+export { MESSAGES, DISCLAIMER_SHORT, escapeHtml, formatDisplayDate, formatDateRange };
 
 export const PAIN_LEVEL_LABELS = {
   0: 'None (0/5) 🟢',

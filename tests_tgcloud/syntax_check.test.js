@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
-test('Syntax & Import Check — All modules in tgcloud/ pass node --check without syntax errors', () => {
+test('Syntax & Import Check — All modules in tgcloud/ pass syntax check and module linkage', async () => {
   const tgcloudDir = path.resolve('tgcloud');
   
   function getJsFiles(dir) {
@@ -25,11 +26,20 @@ test('Syntax & Import Check — All modules in tgcloud/ pass node --check withou
   assert(jsFiles.length > 0, 'Must find .js files in tgcloud/');
 
   for (const file of jsFiles) {
+    // 1. Check syntax via node --check
     try {
       execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
     } catch (err) {
       const stderr = err.stderr ? err.stderr.toString() : err.message;
       assert.fail(`Syntax error in ${path.relative(process.cwd(), file)}:\n${stderr}`);
     }
+
+    // 2. Check full module loading & import linkage via dynamic import
+    try {
+      await import(pathToFileURL(file).href);
+    } catch (err) {
+      assert.fail(`Import linkage error in ${path.relative(process.cwd(), file)}:\n${err.stack || err.message}`);
+    }
   }
 });
+
