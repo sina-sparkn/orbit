@@ -17,24 +17,50 @@ export const CALLBACK_ROUTES = [
   { id: 'toggle_teen', match: (d) => d === 'toggle_teen' },
   { id: 'toggle_pregnancy', match: (d) => d === 'toggle_pregnancy' },
 
-  // 3. Daily symptom / flow / mood logging
+  // 3. Daily symptom / flow / mood / pain / fluid / note logging
+  { id: 'log_open', match: (d) => d.startsWith('log_open:') },
   { id: 'log_flow_menu', match: (d) => d.startsWith('log_flow:') },
   { id: 'logflow_set', match: (d) => d.startsWith('logflow_') },
   { id: 'log_symptoms_menu', match: (d) => d.startsWith('log_symptoms:') },
   { id: 'logsymptom_toggle', match: (d) => d.startsWith('logsymptom_') },
   { id: 'log_mood_menu', match: (d) => d.startsWith('log_mood:') },
   { id: 'logmood_set', match: (d) => d.startsWith('logmood_') },
+  { id: 'log_pain_menu', match: (d) => d.startsWith('log_pain:') },
+  { id: 'logpain_set', match: (d) => d.startsWith('logpain_') },
+  { id: 'log_mucus_menu', match: (d) => d.startsWith('log_mucus:') },
+  { id: 'logmucus_set', match: (d) => d.startsWith('logmucus_') },
+  { id: 'log_note_prompt', match: (d) => d.startsWith('log_note_prompt:') },
   { id: 'log_back', match: (d) => d.startsWith('log_back:') },
   { id: 'log_close', match: (d) => d === 'log_close' },
 
   // 4. Main menu actions
+  { id: 'menu:home', match: (d) => d === 'menu:home' },
+  { id: 'menu:log_today', match: (d) => d === 'menu:log_today' },
   { id: 'menu:log_period', match: (d) => d === 'menu:log_period' },
+  { id: 'menu:period_start', match: (d) => d === 'menu:period_start' },
+  { id: 'menu:period_end', match: (d) => d === 'menu:period_end' },
+  { id: 'menu:history', match: (d) => d === 'menu:history' },
   { id: 'menu:status', match: (d) => d === 'menu:status' },
   { id: 'menu:settings', match: (d) => d === 'menu:settings' },
 
   // 5. Period quick log
   { id: 'pstart', match: (d) => d.startsWith('pstart_') },
   { id: 'pend', match: (d) => d.startsWith('pend_') },
+
+  // 6. History, Period Wizard & Edit/Delete routes (hist:*)
+  { id: 'hist:add_wizard', match: (d) => d === 'hist:add_wizard' },
+  { id: 'hist_wiz_start', match: (d) => d.startsWith('hist_wiz_start_') },
+  { id: 'hist:wiz_start', match: (d) => d.startsWith('hist:wiz_start:') },
+  { id: 'hist:wiz_end', match: (d) => d.startsWith('hist:wiz_end:') },
+  { id: 'hist:view', match: (d) => d.startsWith('hist:view:') },
+  { id: 'hist:page', match: (d) => d.startsWith('hist:page:') },
+  { id: 'hist:edit_start', match: (d) => d.startsWith('hist:edit_start:') },
+  { id: 'hist:edit_end', match: (d) => d.startsWith('hist:edit_end:') },
+  { id: 'hist_edit_s', match: (d) => d.startsWith('hist_edit_s_') },
+  { id: 'hist_edit_e', match: (d) => d.startsWith('hist_edit_e_') },
+  { id: 'hist:toggle_approx', match: (d) => d.startsWith('hist:toggle_approx:') },
+  { id: 'hist:del_confirm', match: (d) => d.startsWith('hist:del_confirm:') },
+  { id: 'hist:del_do', match: (d) => d.startsWith('hist:del_do:') },
 
   // 6. Onboarding step progression (ob:*)
   { id: 'ob:back', match: (d) => d.startsWith('ob:back:') },

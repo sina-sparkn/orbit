@@ -2,7 +2,7 @@
 
 import { db } from 'sdk';
 import { eq, and } from 'sdk/db';
-import { users, periods, dailyLogs } from '../schema.js';
+import { users, periods, dailyLogs, processedUpdates } from '../schema.js';
 import { parseISODate, diffDays, formatISODate } from './cycle.js';
 import { DomainError, ERROR_CODES } from './errors.js';
 
@@ -178,6 +178,88 @@ export async function deletePeriod(userId, periodId) {
   await db.delete(periods).where(and(eq(periods.userId, userId), eq(periods.id, periodId))).run();
 }
 
+export async function getPeriodById(userId, periodId) {
+  return await db.select().from(periods).where(and(eq(periods.userId, userId), eq(periods.id, periodId))).get();
+}
+
+export async function getUserActivePeriod(userId) {
+  const list = await getUserPeriods(userId);
+  const ongoing = list.filter((p) => !p.endDate);
+  return ongoing.length > 0 ? ongoing[ongoing.length - 1] : null;
+}
+
+export async function updatePeriod(userId, periodId, updates) {
+  const existing = await getPeriodById(userId, periodId);
+  if (!existing) {
+    throw new DomainError(ERROR_CODES.RECORD_NOT_FOUND, 'Period record not found.');
+  }
+
+  const updateSet = { updatedAt: new Date().toISOString() };
+  if (updates.startDate !== undefined) updateSet.startDate = updates.startDate;
+  if (updates.endDate !== undefined) updateSet.endDate = updates.endDate;
+  if (updates.isApproximate !== undefined) updateSet.isApproximate = Boolean(updates.isApproximate);
+  if (updates.note !== undefined) updateSet.note = updates.note;
+  if (updates.source !== undefined) updateSet.source = updates.source;
+
+  const sDate = updateSet.startDate || existing.startDate;
+  const eDate = updateSet.endDate !== undefined ? updateSet.endDate : existing.endDate;
+  if (eDate && eDate < sDate) {
+    throw new DomainError(ERROR_CODES.INVALID_DURATION, 'End date cannot be earlier than start date.');
+  }
+
+  await db.update(periods).set(updateSet).where(and(eq(periods.userId, userId), eq(periods.id, periodId))).run();
+  return { ...existing, ...updateSet };
+}
+
+export async function addHistoricalPeriod(userId, startDate, endDate = null, isApprox = false, source = 'history_wizard') {
+  if (endDate && endDate < startDate) {
+    throw new DomainError(ERROR_CODES.INVALID_DURATION, 'End date cannot be earlier than start date.');
+  }
+
+  const existing = await getUserPeriods(userId);
+  if (existing.some((p) => p.startDate === startDate)) {
+    throw new DomainError(ERROR_CODES.DUPLICATE_ENTRY, 'A period starting on this date is already logged.');
+  }
+
+  for (const p of existing) {
+    const pEnd = p.endDate || p.startDate;
+    const thisEnd = endDate || startDate;
+    if (startDate <= pEnd && thisEnd >= p.startDate) {
+      throw new DomainError(ERROR_CODES.OVERLAPPING_ENTRY, 'Period dates overlap with an existing period.');
+    }
+  }
+
+  const res = await db.insert(periods).values({
+    userId,
+    startDate,
+    endDate: endDate || null,
+    isApproximate: Boolean(isApprox),
+    source,
+    createdAt: new Date().toISOString(),
+  }).returning().run();
+
+  return res[0];
+}
+
+export async function isUpdateProcessed(updateId) {
+  if (!updateId) return false;
+  const row = await db.select().from(processedUpdates).where(eq(processedUpdates.updateId, updateId)).get();
+  return Boolean(row);
+}
+
+export async function recordProcessedUpdate(updateId, userId = null) {
+  if (!updateId) return;
+  try {
+    await db.insert(processedUpdates).values({
+      updateId,
+      userId,
+      processedAt: new Date().toISOString(),
+    }).run();
+  } catch {
+    // Ignore duplicate constraint failures
+  }
+}
+
 export async function getDailyLog(userId, logDate) {
   return await db.select().from(dailyLogs).where(and(eq(dailyLogs.userId, userId), eq(dailyLogs.logDate, logDate))).get();
 }
@@ -195,6 +277,9 @@ export async function upsertDailyLog(user, logDate, data) {
     if (data.symptoms !== undefined) updateSet.symptoms = data.symptoms;
     if (data.mood !== undefined) updateSet.mood = data.mood;
     if (data.note !== undefined) updateSet.note = data.note;
+    if (data.painLevel !== undefined) updateSet.painLevel = data.painLevel;
+    if (data.cervicalMucus !== undefined) updateSet.cervicalMucus = data.cervicalMucus;
+    if (data.sexActivity !== undefined) updateSet.sexActivity = data.sexActivity;
     await db.update(dailyLogs).set(updateSet).where(eq(dailyLogs.id, existing.id)).run();
     return { ...existing, ...updateSet };
   }
@@ -206,6 +291,9 @@ export async function upsertDailyLog(user, logDate, data) {
     symptoms: data.symptoms || [],
     mood: data.mood || null,
     note: data.note || null,
+    painLevel: data.painLevel !== undefined ? data.painLevel : null,
+    cervicalMucus: data.cervicalMucus || null,
+    sexActivity: data.sexActivity || null,
   }).returning().run();
 
   return res[0];
@@ -233,6 +321,11 @@ export async function exportUserData(user) {
       isTeen: user.isTeen,
       isPregnant: user.isPregnant,
       predictionsPaused: user.predictionsPaused,
+      mode: user.mode || 'tracking',
+      contraceptionType: user.contraceptionType || null,
+      pregnancyDueDate: user.pregnancyDueDate || null,
+      postpartumDate: user.postpartumDate || null,
+      lutealPhaseLength: user.lutealPhaseLength || 14,
       createdAt: user.createdAt,
     },
     periods: pList.map((p) => ({
@@ -240,6 +333,9 @@ export async function exportUserData(user) {
       startDate: p.startDate,
       endDate: p.endDate || null,
       isApproximate: Boolean(p.isApproximate),
+      source: p.source || 'manual',
+      note: p.note || null,
+      updatedAt: p.updatedAt || null,
     })),
     dailyLogs: lList.map((l) => ({
       id: l.id,
@@ -248,6 +344,9 @@ export async function exportUserData(user) {
       symptoms: l.symptoms,
       mood: l.mood,
       note: l.note,
+      painLevel: l.painLevel ?? null,
+      cervicalMucus: l.cervicalMucus || null,
+      sexActivity: l.sexActivity || null,
     })),
   };
 }
@@ -256,5 +355,6 @@ export async function deleteUserData(user) {
   // Cascading manual deletion: children first, then parent
   await db.delete(dailyLogs).where(eq(dailyLogs.userId, user.id)).run();
   await db.delete(periods).where(eq(periods.userId, user.id)).run();
+  await db.delete(processedUpdates).where(eq(processedUpdates.userId, user.id)).run();
   await db.delete(users).where(eq(users.id, user.id)).run();
 }

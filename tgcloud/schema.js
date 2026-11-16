@@ -19,6 +19,12 @@ export const users = table('users', {
   onboardingStep:     text('onboarding_step').default('welcome'),
   typicalCycleLength: integer('typical_cycle_length'),
   isApproximatePeriod: boolean('is_approximate_period').default(false),
+  // --- Phase 2: Modes & Cycle Personalization ---
+  mode:               text('mode').default('tracking'),
+  contraceptionType:  text('contraception_type'),
+  pregnancyDueDate:   text('pregnancy_due_date'),
+  postpartumDate:     text('postpartum_date'),
+  lutealPhaseLength:  integer('luteal_phase_length').default(14),
   createdAt:          text('created_at').notNull(),
 }, (t) => ({
   tgIdIdx: index('idx_users_tg_id').on(t.tgId),
@@ -30,6 +36,10 @@ export const periods = table('periods', {
   startDate:      text('start_date').notNull(),
   endDate:        text('end_date'),
   isApproximate:  boolean('is_approximate').default(false),
+  // --- Phase 2: Historical Wizard & Edits ---
+  source:         text('source').default('manual'),
+  note:           text('note'),
+  updatedAt:      text('updated_at'),
   startDateToken: text('start_date_token'),
 }, (t) => ({
   userIdIdx: index('idx_periods_user_id').on(t.userId),
@@ -43,7 +53,18 @@ export const dailyLogs = table('daily_logs', {
   symptoms:     json('symptoms'),
   mood:         text('mood'),
   note:         text('note'),
+  // --- Phase 2: Log Polish (Pain, Cervical Fluid, Fertility) ---
+  painLevel:    integer('pain_level'),
+  cervicalMucus: text('cervical_mucus'),
+  sexActivity:  text('sex_activity'),
   logDateToken: text('log_date_token'),
 }, (t) => ({
   userIdIdx: index('idx_daily_logs_user_id').on(t.userId),
 }));
+
+// --- Phase 2: Update Deduplication ---
+export const processedUpdates = table('processed_updates', {
+  updateId:     integer('update_id').primaryKey(),
+  userId:       integer('user_id'),
+  processedAt:  text('processed_at').notNull(),
+});

@@ -10,12 +10,18 @@ import {
   logPeriodStart,
   logPeriodEnd,
   deletePeriod,
+  getPeriodById,
+  updatePeriod,
+  addHistoricalPeriod,
+  getUserActivePeriod,
   getDailyLog,
   upsertDailyLog,
   deleteUserData,
   updateOnboardingStep,
   setUserCyclePrefs,
   getUserPeriods,
+  isUpdateProcessed,
+  recordProcessedUpdate,
 } from '../lib/services.js';
 import {
   settingsKeyboard,
@@ -29,7 +35,19 @@ import {
   timeSelectionKeyboard,
   confirmationKeyboard,
   recentDatesKeyboard,
+  quickDateKeyboard,
 } from '../lib/keyboards.js';
+import {
+  formatHomeCard,
+  formatDailyLogCard,
+  formatHistoryCard,
+  formatPeriodDetailCard,
+  formatPeriodDeleteConfirmCard,
+  painKeyboard,
+  mucusKeyboard,
+  wizardDurationKeyboard,
+  homeKeyboard,
+} from '../lib/ui.js';
 import { renderStep, renderAllSetCard } from '../lib/onboarding.js';
 import { MESSAGES, DISCLAIMER_SHORT, escapeHtml } from '../lib/strings.js';
 import {
@@ -74,8 +92,17 @@ export default async function (callbackQuery, ctx) {
       return;
     }
 
+    const updateId = ctx?.update?.update_id;
+    if (updateId && (await isUpdateProcessed(updateId))) {
+      await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      return;
+    }
+
     await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
     const user = await getOrCreateUser(tgId);
+    if (updateId) {
+      await recordProcessedUpdate(updateId, user.id);
+    }
 
     // ----------------------------------------------------
     // 1. Data Deletion Confirmation Handlers (Item 1)
@@ -272,8 +299,8 @@ export default async function (callbackQuery, ctx) {
       return;
     }
 
-    if (data.startsWith('log_back:')) {
-      const logDate = data.slice(9);
+    if (data.startsWith('log_back:') || data.startsWith('log_open:')) {
+      const logDate = data.slice(data.indexOf(':') + 1);
       const currentLog = await getDailyLog(user.id, logDate);
 
       await api.editMessageText({
@@ -282,6 +309,79 @@ export default async function (callbackQuery, ctx) {
         text: formatDailyLogCard(logDate, currentLog),
         parse_mode: 'HTML',
         reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
+      });
+      return;
+    }
+
+    if (data.startsWith('log_pain:')) {
+      const logDate = data.slice(9);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `⚡ <b>Log Pain Level</b> (${formatDisplayDate(logDate)})\n\nSelect your pain level:`,
+        parse_mode: 'HTML',
+        reply_markup: painKeyboard(logDate),
+      });
+      return;
+    }
+
+    if (data.startsWith('logpain_')) {
+      const parts = data.slice(8).split('_');
+      const logDate = parts[0];
+      const painVal = parseInt(parts[1], 10);
+      await upsertDailyLog(user, logDate, { painLevel: painVal });
+      const currentLog = await getDailyLog(user.id, logDate);
+
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: formatDailyLogCard(logDate, currentLog),
+        parse_mode: 'HTML',
+        reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
+      });
+      return;
+    }
+
+    if (data.startsWith('log_mucus:')) {
+      const logDate = data.slice(10);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `💧 <b>Log Cervical Fluid</b> (${formatDisplayDate(logDate)})\n\nSelect consistency:`,
+        parse_mode: 'HTML',
+        reply_markup: mucusKeyboard(logDate),
+      });
+      return;
+    }
+
+    if (data.startsWith('logmucus_')) {
+      const parts = data.slice(9).split('_');
+      const logDate = parts[0];
+      const mucusVal = parts.slice(1).join('_');
+      await upsertDailyLog(user, logDate, { cervicalMucus: mucusVal });
+      const currentLog = await getDailyLog(user.id, logDate);
+
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: formatDailyLogCard(logDate, currentLog),
+        parse_mode: 'HTML',
+        reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
+      });
+      return;
+    }
+
+    if (data.startsWith('log_note_prompt:')) {
+      const logDate = data.slice(16);
+      await updateOnboardingStep(user, `awaiting_note:${logDate}`);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `✍️ <b>Add a daily note for ${formatDisplayDate(logDate)}</b>\n\nPlease type your note as a regular message in chat:`,
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: 'Cancel', callback_data: `log_open:${logDate}` }]],
+        },
       });
       return;
     }
@@ -297,15 +397,70 @@ export default async function (callbackQuery, ctx) {
     }
 
     // ----------------------------------------------------
-    // 4. Main Menu Buttons & Status (Item 5)
+    // 4. Main Menu Buttons & Status
     // ----------------------------------------------------
-    if (data === 'menu:log_period') {
-      const today = getUserToday(user);
-      await api.sendMessage({
+    if (data === 'menu:home') {
+      const todayStr = getUserToday(user);
+      const periodsList = await getUserPeriods(user.id);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
+      await api.editMessageText({
         chat_id: chatId,
+        message_id: messageId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'menu:log_today') {
+      const todayStr = getUserToday(user);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: formatDailyLogCard(todayStr, todayLog),
+        parse_mode: 'HTML',
+        reply_markup: dailyLogMenuKeyboard(todayStr, todayLog),
+      });
+      return;
+    }
+
+    if (data === 'menu:log_period' || data === 'menu:period_start') {
+      const today = getUserToday(user);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
         text: 'When did your period start?',
         parse_mode: 'HTML',
         reply_markup: quickDateKeyboard('pstart', today),
+      });
+      return;
+    }
+
+    if (data === 'menu:period_end') {
+      const today = getUserToday(user);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: 'When did your period end?',
+        parse_mode: 'HTML',
+        reply_markup: quickDateKeyboard('pend', today),
+      });
+      return;
+    }
+
+    if (data === 'menu:history') {
+      const periodsList = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const card = formatHistoryCard(periodsList, todayStr, 0);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
       });
       return;
     }
@@ -640,6 +795,261 @@ export default async function (callbackQuery, ctx) {
           message_id: messageId,
           text: `⚠️ ${escapeHtml(err.userMessage || 'Could not log period end.')}`,
           parse_mode: 'HTML',
+        });
+      }
+      return;
+    }
+
+    // ----------------------------------------------------
+    // 7. History Calendar, Wizard & Period Edit/Delete
+    // ----------------------------------------------------
+    if (data.startsWith('hist:page:')) {
+      const page = parseInt(data.slice(10), 10) || 0;
+      const periods = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const card = formatHistoryCard(periods, todayStr, page);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data.startsWith('hist:view:')) {
+      const periodId = parseInt(data.slice(10), 10);
+      const period = await getPeriodById(user.id, periodId);
+      if (!period) {
+        await api.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: 'Period entry not found.' });
+        return;
+      }
+      const card = formatPeriodDetailCard(period);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data.startsWith('hist:toggle_approx:')) {
+      const periodId = parseInt(data.slice(19), 10);
+      const period = await getPeriodById(user.id, periodId);
+      if (period) {
+        const updated = await updatePeriod(user.id, periodId, { isApproximate: !period.isApproximate });
+        const card = formatPeriodDetailCard(updated);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: card.text,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith('hist:del_confirm:')) {
+      const periodId = parseInt(data.slice(16), 10);
+      const period = await getPeriodById(user.id, periodId);
+      if (period) {
+        const card = formatPeriodDeleteConfirmCard(period);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: card.text,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith('hist:del_do:')) {
+      const periodId = parseInt(data.slice(12), 10);
+      await deletePeriod(user.id, periodId);
+      await api.answerCallbackQuery({
+        callback_query_id: callbackQuery.id,
+        text: '✅ Period deleted.',
+      });
+      const periods = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const card = formatHistoryCard(periods, todayStr, 0);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'hist:add_wizard') {
+      const today = getUserToday(user);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `➕ <b>Add Past Period Wizard</b>\n\nWhen did this past period start?`,
+        parse_mode: 'HTML',
+        reply_markup: quickDateKeyboard('hist_wiz_start', today),
+      });
+      return;
+    }
+
+    if (data.startsWith('hist_wiz_start_')) {
+      let sDate = data.slice(15);
+      if (sDate === 'custom') {
+        const today = getUserToday(user);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: 'Select recent start date:',
+          parse_mode: 'HTML',
+          reply_markup: recentDatesKeyboard('hist_wiz_start', today),
+        });
+        return;
+      }
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `➕ <b>Add Past Period Wizard</b>\n\nStart date: <b>${formatDisplayDate(sDate)}</b>\n\nHow many days did bleeding last?`,
+        parse_mode: 'HTML',
+        reply_markup: wizardDurationKeyboard(sDate, user.typicalCycleLength || 5),
+      });
+      return;
+    }
+
+    if (data.startsWith('hist:wiz_end:')) {
+      const parts = data.slice(13).split(':');
+      const sDate = parts[0];
+      const endChoice = parts[1];
+      const isApprox = endChoice === 'approx';
+      const eDate = isApprox ? null : endChoice;
+
+      try {
+        await addHistoricalPeriod(user.id, sDate, eDate, isApprox, 'history_wizard');
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: '✅ Past period added!',
+        });
+      } catch (err) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: `⚠️ ${err.userMessage || 'Could not add period.'}`,
+        });
+      }
+
+      const periods = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const card = formatHistoryCard(periods, todayStr, 0);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data.startsWith('hist:edit_start:')) {
+      const periodId = data.slice(16);
+      const today = getUserToday(user);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `✏️ <b>Change Period Start Date</b>\nSelect new start date:`,
+        parse_mode: 'HTML',
+        reply_markup: quickDateKeyboard(`hist_edit_s_${periodId}`, today),
+      });
+      return;
+    }
+
+    if (data.startsWith('hist_edit_s_')) {
+      const rest = data.slice(12);
+      const underIdx = rest.indexOf('_');
+      const periodId = parseInt(rest.slice(0, underIdx), 10);
+      let dateISO = rest.slice(underIdx + 1);
+      if (dateISO === 'custom') {
+        const today = getUserToday(user);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: 'Select from recent dates:',
+          parse_mode: 'HTML',
+          reply_markup: recentDatesKeyboard(`hist_edit_s_${periodId}`, today),
+        });
+        return;
+      }
+
+      try {
+        const updated = await updatePeriod(user.id, periodId, { startDate: dateISO });
+        const card = formatPeriodDetailCard(updated);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: `✅ Start date updated.\n\n${card.text}`,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+      } catch (err) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: `⚠️ ${err.userMessage || 'Invalid date'}`,
+        });
+      }
+      return;
+    }
+
+    if (data.startsWith('hist:edit_end:')) {
+      const periodId = data.slice(14);
+      const today = getUserToday(user);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `✏️ <b>Change Period End Date</b>\nSelect new end date:`,
+        parse_mode: 'HTML',
+        reply_markup: quickDateKeyboard(`hist_edit_e_${periodId}`, today),
+      });
+      return;
+    }
+
+    if (data.startsWith('hist_edit_e_')) {
+      const rest = data.slice(12);
+      const underIdx = rest.indexOf('_');
+      const periodId = parseInt(rest.slice(0, underIdx), 10);
+      let dateISO = rest.slice(underIdx + 1);
+      if (dateISO === 'custom') {
+        const today = getUserToday(user);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: 'Select from recent dates:',
+          parse_mode: 'HTML',
+          reply_markup: recentDatesKeyboard(`hist_edit_e_${periodId}`, today),
+        });
+        return;
+      }
+
+      try {
+        const updated = await updatePeriod(user.id, periodId, { endDate: dateISO });
+        const card = formatPeriodDetailCard(updated);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: `✅ End date updated.\n\n${card.text}`,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+      } catch (err) {
+        await api.answerCallbackQuery({
+          callback_query_id: callbackQuery.id,
+          text: `⚠️ ${err.userMessage || 'Invalid date'}`,
         });
       }
       return;
