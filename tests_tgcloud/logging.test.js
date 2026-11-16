@@ -134,3 +134,34 @@ test('Logging — formatGenericError provides matching reference code for user m
   assert(userMsg.includes(`(Ref: ${ref})`), `User message must contain ref ${ref}`);
   assert(logLine.includes(`(Ref: ${ref})`), `Log line must contain ref ${ref}`);
 });
+
+test('Logging — Failing query containing literal health values (e.g. note or flow) does not appear in log', () => {
+  const failingQueries = [
+    new Error("Query failed: INSERT INTO daily_logs (user_id, log_date, note) VALUES (42, '2026-11-16', 'heavy bleeding and severe pelvic cramps on cycle day 2')"),
+    new Error("CHECK constraint failed: daily_logs (note = 'feeling depressed and bloated')"),
+    new Error('SQLite error: UPDATE daily_logs SET note = "spotting after ovulation with headache" WHERE user_id = 999'),
+    new Error("Execution error: INSERT INTO daily_logs (flow, symptoms, mood) VALUES ('heavy', '[\"cramps\",\"backache\"]', 'anxious')"),
+  ];
+
+  for (const err of failingQueries) {
+    const formatted = formatSafeErrorLog('db_service', err);
+
+    // Assert sensitive health literals are never present in output
+    assert(!formatted.includes('heavy bleeding'), `Must not leak flow note: "${formatted}"`);
+    assert(!formatted.includes('severe pelvic cramps'), `Must not leak symptom note: "${formatted}"`);
+    assert(!formatted.includes('feeling depressed'), `Must not leak mood note: "${formatted}"`);
+    assert(!formatted.includes('spotting after ovulation'), `Must not leak ovulation note: "${formatted}"`);
+    assert(!formatted.includes('backache'), `Must not leak symptom list: "${formatted}"`);
+    assert(!formatted.includes('anxious'), `Must not leak mood: "${formatted}"`);
+
+    // Assert dates and user IDs are not leaked
+    assert(!formatted.includes('2026-11-16'), `Must not leak date: "${formatted}"`);
+    assert(!/42\b|999\b/.test(formatted), `Must not leak numeric user id: "${formatted}"`);
+
+    // Assert quoted literals are safely redacted to [str]
+    assert(formatted.includes('[str]'), `Must contain redacted [str] placeholder: "${formatted}"`);
+
+    // Assert reference code is attached
+    assert(/Ref: E-[0-9A-F]{4}/.test(formatted), `Must contain Ref code: "${formatted}"`);
+  }
+});
