@@ -390,3 +390,62 @@ export function formatPeriodDeleteConfirmCard(period) {
     reply_markup: periodDeleteConfirmKeyboard(period.id),
   };
 }
+
+export function formatStatusCard(user, periodsList = [], todayStr = null) {
+  if (!periodsList || periodsList.length === 0) {
+    return 'No periods logged yet. Use /period_start to record your first period.';
+  }
+
+  if (user.isPregnant) {
+    return '🤰 <b>Pregnancy mode is active.</b> Cycle predictions are paused.\nSend /settings to change.';
+  }
+
+  if (user.predictionsPaused) {
+    return '⏸ <b>Cycle predictions are paused.</b>\nUse /resume_predictions to resume.';
+  }
+
+  const effectiveTodayStr = todayStr || formatISODate(new Date());
+  const today = parseISODate(effectiveTodayStr);
+  const pred = predictCycle(periodsList, {
+    today,
+    isTeen: user.isTeen,
+    userTypicalLength: user.typicalCycleLength,
+    isApproximate: user.isApproximatePeriod,
+  });
+
+  const lastPeriod = periodsList[periodsList.length - 1];
+  const cycleDay = getCycleDay(lastPeriod.startDate, today);
+  const phase = getCyclePhase(cycleDay, pred, today, lastPeriod.endDate);
+
+  const banners = getCatchUpBanners(user, pred, effectiveTodayStr);
+  let bannerText = '';
+  if (banners.length > 0) {
+    bannerText = banners.map((b) => b.text).join('\n') + '\n\n';
+  }
+
+  let statusMsg = `📊 <b>Cycle Status</b>\n\n`;
+  statusMsg += bannerText;
+  statusMsg += `<b>Day ${cycleDay}</b> · ${escapeHtml(phase.name)}\n`;
+  if (phase.description) {
+    statusMsg += `<i>${escapeHtml(phase.description)}</i>\n\n`;
+  }
+
+  if (pred.isLate) {
+    statusMsg += `⚠️ <b>Late period:</b> Expected around ${formatDisplayDate(pred.nextPeriodRange.end)} (${pred.daysLate} day${pred.daysLate === 1 ? '' : 's'} past estimated range).\n\n`;
+  } else {
+    statusMsg += `Next period expected:\n<b>${formatDateRange(pred.nextPeriodRange.start, pred.nextPeriodRange.end)}</b>\n\n`;
+  }
+
+  if (user.fertileMsgsOn) {
+    statusMsg += `Estimated fertile window:\n${formatDateRange(pred.fertileRange.start, pred.fertileRange.end)}\n\n`;
+  }
+
+  statusMsg += `Confidence: <b>${pred.confidence}</b>\n\n`;
+  if (pred.stats.regularityNote) {
+    statusMsg += `ℹ️ <i>${escapeHtml(pred.stats.regularityNote)}</i>\n\n`;
+  }
+  statusMsg += `${DISCLAIMER_SHORT}`;
+
+  return statusMsg;
+}
+

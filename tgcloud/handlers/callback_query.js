@@ -43,6 +43,7 @@ import {
   formatHistoryCard,
   formatPeriodDetailCard,
   formatPeriodDeleteConfirmCard,
+  formatStatusCard,
   painKeyboard,
   mucusKeyboard,
   wizardDurationKeyboard,
@@ -466,7 +467,15 @@ export default async function (callbackQuery, ctx) {
     }
 
     if (data === 'menu:status') {
-      await renderStatusCard(user, chatId, messageId);
+      const periodsList = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const statusText = formatStatusCard(user, periodsList, todayStr);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: statusText,
+        parse_mode: 'HTML',
+      });
       return;
     }
 
@@ -1068,110 +1077,3 @@ export default async function (callbackQuery, ctx) {
   }
 }
 
-function formatDailyLogCard(logDate, log) {
-  const dStr = formatDisplayDate(logDate);
-  const flowStr = log?.flow ? escapeHtml(log.flow) : '<i>Not logged</i>';
-  const symStr = Array.isArray(log?.symptoms) && log.symptoms.length > 0
-    ? escapeHtml(log.symptoms.join(', '))
-    : '<i>None</i>';
-  const moodStr = log?.mood ? escapeHtml(log.mood) : '<i>Not logged</i>';
-  const noteStr = log?.note ? `\n\n<b>Note:</b> ${escapeHtml(log.note)}` : '';
-
-  return (
-    `📝 <b>Daily Log · ${dStr}</b>\n\n` +
-    `• <b>Flow:</b> ${flowStr}\n` +
-    `• <b>Symptoms:</b> ${symStr}\n` +
-    `• <b>Mood:</b> ${moodStr}` +
-    noteStr
-  );
-}
-
-export async function renderStatusCard(user, chatId, messageId = null) {
-  const periodsList = await getUserPeriods(user.id);
-  if (periodsList.length === 0) {
-    const text = 'No periods logged yet. Use /period_start to record your first period.';
-    if (messageId) {
-      await api.editMessageText({ chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML' });
-    } else {
-      await api.sendMessage({ chat_id: chatId, text, parse_mode: 'HTML' });
-    }
-    return;
-  }
-
-  if (user.isPregnant) {
-    const text = '🤰 <b>Pregnancy mode is active.</b> Cycle predictions are paused.\nSend /settings to change.';
-    if (messageId) {
-      await api.editMessageText({ chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML' });
-    } else {
-      await api.sendMessage({ chat_id: chatId, text, parse_mode: 'HTML' });
-    }
-    return;
-  }
-
-  if (user.predictionsPaused) {
-    const text = '⏸ <b>Cycle predictions are paused.</b>\nUse /resume_predictions to resume.';
-    if (messageId) {
-      await api.editMessageText({ chat_id: chatId, message_id: messageId, text, parse_mode: 'HTML' });
-    } else {
-      await api.sendMessage({ chat_id: chatId, text, parse_mode: 'HTML' });
-    }
-    return;
-  }
-
-  const todayStr = getUserToday(user);
-  const today = parseISODate(todayStr);
-  const pred = predictCycle(periodsList, {
-    today,
-    isTeen: user.isTeen,
-    userTypicalLength: user.typicalCycleLength,
-    isApproximate: user.isApproximatePeriod,
-  });
-
-  const lastPeriod = periodsList[periodsList.length - 1];
-  const cycleDay = getCycleDay(lastPeriod.startDate, today);
-  const phase = getCyclePhase(cycleDay, pred, today, lastPeriod.endDate);
-
-  const banners = getCatchUpBanners(user, pred, todayStr);
-  let bannerText = '';
-  if (banners.length > 0) {
-    bannerText = banners.map((b) => b.text).join('\n') + '\n\n';
-  }
-
-  let statusMsg = `📊 <b>Cycle Status</b>\n\n`;
-  statusMsg += bannerText;
-  statusMsg += `<b>Day ${cycleDay}</b> · ${escapeHtml(phase.name)}\n`;
-  if (phase.description) {
-    statusMsg += `<i>${escapeHtml(phase.description)}</i>\n\n`;
-  }
-
-  if (pred.isLate) {
-    statusMsg += `⚠️ <b>Late period:</b> Expected around ${formatDisplayDate(pred.nextPeriodRange.end)} (${pred.daysLate} day${pred.daysLate === 1 ? '' : 's'} past estimated range).\n\n`;
-  } else {
-    statusMsg += `Next period expected:\n<b>${formatDateRange(pred.nextPeriodRange.start, pred.nextPeriodRange.end)}</b>\n\n`;
-  }
-
-  if (user.fertileMsgsOn) {
-    statusMsg += `Estimated fertile window:\n${formatDateRange(pred.fertileRange.start, pred.fertileRange.end)}\n\n`;
-  }
-
-  statusMsg += `Confidence: <b>${pred.confidence}</b>\n\n`;
-  if (pred.stats.regularityNote) {
-    statusMsg += `ℹ️ <i>${escapeHtml(pred.stats.regularityNote)}</i>\n\n`;
-  }
-  statusMsg += `${DISCLAIMER_SHORT}`;
-
-  if (messageId) {
-    await api.editMessageText({
-      chat_id: chatId,
-      message_id: messageId,
-      text: statusMsg,
-      parse_mode: 'HTML',
-    });
-  } else {
-    await api.sendMessage({
-      chat_id: chatId,
-      text: statusMsg,
-      parse_mode: 'HTML',
-    });
-  }
-}

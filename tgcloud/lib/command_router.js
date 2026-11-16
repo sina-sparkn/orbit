@@ -23,8 +23,8 @@ import {
   formatHomeCard,
   formatDailyLogCard,
   formatHistoryCard,
+  formatStatusCard,
 } from './ui.js';
-import { renderStatusCard } from '../handlers/callback_query.js';
 import { renderStep } from './onboarding.js';
 import { MESSAGES, DISCLAIMER_SHORT, escapeHtml } from './i18n.js';
 
@@ -85,7 +85,10 @@ export async function handleCommand(command, user, chatId, text, message) {
 
   // 3. /status
   if (command === '/status') {
-    await renderStatusCard(user, chatId);
+    const periodsList = await getUserPeriods(user.id);
+    const todayStr = getUserToday(user);
+    const text = formatStatusCard(user, periodsList, todayStr);
+    await api.sendMessage({ chat_id: chatId, text, parse_mode: 'HTML' });
     return true;
   }
 

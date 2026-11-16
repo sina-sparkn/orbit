@@ -8,7 +8,7 @@
   "scripts": {
     "test": "node --test tests_tgcloud/",
     "migrate": "tgcloud migrate",
-    "deploy": "tgcloud migrate --yes && tgcloud push",
+    "deploy": "tgcloud migrate --local --yes && tgcloud push",
     "status": "tgcloud status",
     "run": "tgcloud run"
   }
