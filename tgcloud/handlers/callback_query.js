@@ -19,6 +19,7 @@ import {
   deleteUserData,
   updateOnboardingStep,
   setUserCyclePrefs,
+  setUserMode,
   getUserPeriods,
   isUpdateProcessed,
   recordProcessedUpdate,
@@ -44,6 +45,9 @@ import {
   formatPeriodDetailCard,
   formatPeriodDeleteConfirmCard,
   formatStatusCard,
+  formatModesCard,
+  formatContraceptionSelectCard,
+  formatPregnancySetupCard,
   painKeyboard,
   mucusKeyboard,
   wizardDurationKeyboard,
@@ -485,6 +489,157 @@ export default async function (callbackQuery, ctx) {
         text: MESSAGES.settings_menu,
         parse_mode: 'HTML',
         reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
+    if (data === 'menu:modes') {
+      const card = formatModesCard(user);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data.startsWith('mode:set:')) {
+      const targetMode = data.slice(9);
+      if (targetMode === 'contraception') {
+        const card = formatContraceptionSelectCard(user);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: card.text,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+        return;
+      }
+      if (targetMode === 'pregnancy') {
+        const periodsList = await getUserPeriods(user.id);
+        const card = formatPregnancySetupCard(user, periodsList.length > 0);
+        await api.editMessageText({
+          chat_id: chatId,
+          message_id: messageId,
+          text: card.text,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+        return;
+      }
+      await setUserMode(user, targetMode);
+      const periodsList = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `✅ <b>Tracking mode updated.</b>\n\n${card.text}`,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data.startsWith('mode:contra:')) {
+      const contraType = data.slice(12);
+      await setUserMode(user, 'contraception', { contraceptionType: contraType });
+      const periodsList = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `✅ <b>Contraception method saved.</b>\n\n${card.text}`,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'mode:preg_lmp') {
+      const periodsList = await getUserPeriods(user.id);
+      let dueDate = null;
+      if (periodsList.length > 0) {
+        const lastPeriod = periodsList[periodsList.length - 1];
+        dueDate = formatISODate(addDays(parseISODate(lastPeriod.startDate), 280));
+      }
+      await setUserMode(user, 'pregnancy', { pregnancyDueDate: dueDate });
+      const todayStr = getUserToday(user);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `🤰 <b>Pregnancy mode active!</b> Due date calculated from your last period.\n\n${card.text}`,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'mode:preg_prompt') {
+      await updateOnboardingStep(user, 'awaiting_due_date');
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text:
+          '🤰 <b>Enter Estimated Due Date</b>\n\n' +
+          'Please type your clinician-estimated due date in YYYY-MM-DD format (e.g. 2027-04-15):',
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: 'Cancel', callback_data: 'menu:modes' }]],
+        },
+      });
+      return;
+    }
+
+    if (data === 'quick_log:confirm') {
+      if (user.onboardingStep && user.onboardingStep.startsWith('quick:')) {
+        try {
+          const payload = JSON.parse(user.onboardingStep.slice(6));
+          if (payload.periodAction === 'start') {
+            await logPeriodStart(user, payload.date);
+          } else if (payload.periodAction === 'end') {
+            await logPeriodEnd(user, payload.date);
+          }
+          if (payload.dailyLog) {
+            await upsertDailyLog(user, payload.date, payload.dailyLog);
+          }
+        } catch {
+          // ignore parse error
+        }
+        await updateOnboardingStep(user, 'done');
+      }
+      const periodsList = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: `✅ <b>Entry confirmed and saved!</b>\n\n${card.text}`,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'quick_log:cancel') {
+      await updateOnboardingStep(user, 'done');
+      await api.editMessageText({
+        chat_id: chatId,
+        message_id: messageId,
+        text: '❌ <b>Cancelled.</b> No health entries were recorded.',
+        parse_mode: 'HTML',
+        reply_markup: {
+          inline_keyboard: [[{ text: '🏠 Home Dashboard', callback_data: 'menu:home' }]],
+        },
       });
       return;
     }

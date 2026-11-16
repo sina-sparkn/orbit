@@ -24,10 +24,37 @@ import {
   PHASE_DESCRIPTIONS,
 } from './i18n.js';
 import { getCatchUpBanners } from './reminders.js';
+import {
+  TRACKING_MODES,
+  CONTRACEPTION_TYPES,
+  calculateGestationalAge,
+  calculatePostpartumAge,
+  getModeBanner,
+} from './modes.js';
+import {
+  modesMenuKeyboard,
+  pregnancySetupKeyboard,
+  contraceptionTypeKeyboard,
+  quickCaptureKeyboard,
+} from './keyboards.js';
 
 // --- KEYBOARD BUILDERS ---
 
 export function homeKeyboard(user, activePeriod = null) {
+  const mode = user.mode || (user.isPregnant ? 'pregnancy' : 'tracking');
+  if (mode === 'pregnancy') {
+    return {
+      inline_keyboard: [
+        [{ text: '📝 Daily Log', callback_data: 'menu:log_today' }],
+        [
+          { text: '🩸 Log Bleeding / Period', callback_data: 'menu:period_start' },
+          { text: '🔄 Change Mode', callback_data: 'menu:modes' },
+        ],
+        [{ text: '⚙️ Settings & Privacy', callback_data: 'menu:settings' }],
+      ],
+    };
+  }
+
   const periodBtn = activePeriod
     ? [{ text: '🩸 End Period', callback_data: 'menu:period_end' }]
     : [{ text: '🩸 Log Period Start', callback_data: 'menu:period_start' }];
@@ -195,23 +222,47 @@ export function wizardDurationKeyboard(startDateStr, typicalLength = 5) {
 export function formatHomeCard(user, periodsList, todayLog, todayStr) {
   const displayToday = formatDisplayDate(todayStr);
   const activePeriod = periodsList.find((p) => !p.endDate);
+  const mode = user.mode || (user.isPregnant ? 'pregnancy' : 'tracking');
 
   let cycleSection = '';
-  if (periodsList.length === 0) {
+  let pred = null;
+
+  if (mode === 'pregnancy') {
+    if (user.pregnancyDueDate) {
+      const ga = calculateGestationalAge(user.pregnancyDueDate, todayStr, true);
+      cycleSection =
+        `🤰 <b>Pregnancy Status:</b>\n` +
+        `• <b>Progress:</b> ${ga.formattedAge} (<i>${ga.trimesterName}</i>)\n` +
+        `• <b>Due Date:</b> ${formatDisplayDate(ga.dueDate)} (${ga.daysUntilDue} days remaining)\n`;
+    } else if (periodsList.length > 0) {
+      const lastPeriod = periodsList[periodsList.length - 1];
+      const ga = calculateGestationalAge(lastPeriod.startDate, todayStr, false);
+      cycleSection =
+        `🤰 <b>Pregnancy Status:</b>\n` +
+        `• <b>Progress:</b> ${ga.formattedAge} (<i>${ga.trimesterName}</i>)\n` +
+        `• <b>Est. Due Date:</b> ${formatDisplayDate(ga.dueDate)} (${ga.daysUntilDue} days remaining)\n`;
+    } else {
+      cycleSection =
+        '🤰 <b>Pregnancy Mode Active</b>\n' +
+        '<i>Cycle predictions are paused. Send /settings to update due date.</i>\n';
+    }
+  } else if (mode === 'contraception') {
+    const typeLabel = CONTRACEPTION_TYPES[user.contraceptionType] || 'Hormonal Contraception';
+    cycleSection =
+      `💊 <b>Contraception Mode Active:</b>\n` +
+      `• <b>Method:</b> ${typeLabel}\n` +
+      `• <i>Ovulation estimates paused. Use /period_start to log withdrawal bleeds.</i>\n`;
+  } else if (periodsList.length === 0) {
     cycleSection =
       '🩸 <b>Cycle Status:</b>\n' +
       '<i>No periods logged yet. Tap below to log your first period or add past cycles.</i>\n';
-  } else if (user.isPregnant) {
-    cycleSection =
-      '🤰 <b>Pregnancy Mode Active</b>\n' +
-      '<i>Cycle predictions are paused. Send /settings to update.</i>\n';
   } else if (user.predictionsPaused) {
     cycleSection =
       '⏸ <b>Cycle Predictions Paused</b>\n' +
       '<i>Predictions are paused. Tap Settings to resume.</i>\n';
   } else {
     const today = parseISODate(todayStr);
-    const pred = predictCycle(periodsList, {
+    pred = predictCycle(periodsList, {
       today,
       isTeen: user.isTeen,
       userTypicalLength: user.typicalCycleLength,
@@ -251,18 +302,26 @@ export function formatHomeCard(user, periodsList, todayLog, todayStr) {
 
   // Reminders catch-up banner if applicable
   let bannerSection = '';
-  if (periodsList.length > 0 && !user.isPregnant && !user.predictionsPaused) {
-    const today = parseISODate(todayStr);
-    const pred = predictCycle(periodsList, {
-      today,
-      isTeen: user.isTeen,
-      userTypicalLength: user.typicalCycleLength,
-      isApproximate: user.isApproximatePeriod,
-    });
-    const banners = getCatchUpBanners(user, pred, today);
-    if (banners && banners.length > 0) {
-      bannerSection = '\n\n' + banners.map((b) => b.text).join('\n\n');
+  if (periodsList.length > 0 && mode !== 'pregnancy' && !user.predictionsPaused) {
+    if (!pred) {
+      const today = parseISODate(todayStr);
+      pred = predictCycle(periodsList, {
+        today,
+        isTeen: user.isTeen,
+        userTypicalLength: user.typicalCycleLength,
+        isApproximate: user.isApproximatePeriod,
+      });
     }
+    const banners = getCatchUpBanners(user, pred, todayStr);
+    if (banners && banners.length > 0) {
+      bannerSection = banners.map((b) => b.text).join('\n') + '\n\n';
+    }
+  }
+
+  // Active mode guidance banner
+  const modeBanner = getModeBanner(user, pred);
+  if (modeBanner) {
+    bannerSection = `${modeBanner}\n\n` + bannerSection;
   }
 
   const text =
@@ -448,4 +507,69 @@ export function formatStatusCard(user, periodsList = [], todayStr = null) {
 
   return statusMsg;
 }
+
+export function formatQuickCaptureCard(parsed) {
+  const dStr = formatDisplayDate(parsed.date);
+  const itemsText = parsed.summaryLines.join('\n');
+
+  const text =
+    `✨ <b>Quick Health Log Detected</b> (${dStr})\n\n` +
+    `Orbit understood the following:\n` +
+    `${itemsText}\n\n` +
+    `Would you like to save this to your records?`;
+
+  return {
+    text,
+    reply_markup: quickCaptureKeyboard(),
+  };
+}
+
+export function formatModesCard(user) {
+  const currentMode = user.mode || (user.isPregnant ? 'pregnancy' : 'tracking');
+  const currentTitle = TRACKING_MODES[currentMode]?.title || 'Cycle Tracking';
+
+  let text =
+    `🔄 <b>Tracking Modes & Life Stages</b>\n\n` +
+    `Current Mode: <b>${currentTitle}</b>\n\n` +
+    `Select a mode below to tailor Orbit's predictions, reminders, and daily questions:\n\n`;
+
+  for (const [key, m] of Object.entries(TRACKING_MODES)) {
+    const isCurrent = key === currentMode ? ' <i>(Active)</i>' : '';
+    text += `${m.icon} <b>${m.title}</b>${isCurrent}\n${m.description}\n\n`;
+  }
+
+  return {
+    text,
+    reply_markup: modesMenuKeyboard(currentMode),
+  };
+}
+
+export function formatContraceptionSelectCard(user) {
+  const currentType = user.contraceptionType;
+  const currentLabel = CONTRACEPTION_TYPES[currentType] || 'None selected';
+
+  const text =
+    `💊 <b>Select Contraception Method</b>\n\n` +
+    `Current: <b>${currentLabel}</b>\n\n` +
+    `Select your method below. Ovulation predictions will be paused and Orbit will track withdrawal bleeds and side effects:`;
+
+  return {
+    text,
+    reply_markup: contraceptionTypeKeyboard(currentType),
+  };
+}
+
+export function formatPregnancySetupCard(user, hasLmp = false) {
+  const text =
+    `🤰 <b>Pregnancy Mode Setup</b>\n\n` +
+    `Orbit can calculate your gestational progress and estimated due date:\n\n` +
+    `• Calculate from your most recent period\n` +
+    `• Or type your clinician-estimated due date`;
+
+  return {
+    text,
+    reply_markup: pregnancySetupKeyboard(hasLmp),
+  };
+}
+
 

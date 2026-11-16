@@ -42,6 +42,17 @@ export const CALLBACK_ROUTES = [
   { id: 'menu:history', match: (d) => d === 'menu:history' },
   { id: 'menu:status', match: (d) => d === 'menu:status' },
   { id: 'menu:settings', match: (d) => d === 'menu:settings' },
+  { id: 'menu:modes', match: (d) => d === 'menu:modes' },
+
+  // 5. Tracking Modes & Pregnancy Setup (mode:*)
+  { id: 'mode:set', match: (d) => d.startsWith('mode:set:') },
+  { id: 'mode:contra', match: (d) => d.startsWith('mode:contra:') },
+  { id: 'mode:preg_lmp', match: (d) => d === 'mode:preg_lmp' },
+  { id: 'mode:preg_prompt', match: (d) => d === 'mode:preg_prompt' },
+
+  // 6. Quick Capture confirmation (quick_log:*)
+  { id: 'quick_log:confirm', match: (d) => d === 'quick_log:confirm' },
+  { id: 'quick_log:cancel', match: (d) => d === 'quick_log:cancel' },
 
   // 5. Period quick log
   { id: 'pstart', match: (d) => d.startsWith('pstart_') },

@@ -46,6 +46,15 @@ test('CONTRACT TEST — Real router table is imported and covers all keyboard bu
     keyboards.symptomsKeyboard('2026-11-16', ['cramps']),
     keyboards.moodKeyboard('2026-11-16', 'calm'),
 
+    // Phase 2b: Modes and Quick Capture keyboards
+    keyboards.modesMenuKeyboard('tracking'),
+    keyboards.modesMenuKeyboard('conceive'),
+    keyboards.modesMenuKeyboard('pregnancy'),
+    keyboards.pregnancySetupKeyboard(true),
+    keyboards.pregnancySetupKeyboard(false),
+    keyboards.contraceptionTypeKeyboard('combined_pill'),
+    keyboards.quickCaptureKeyboard(),
+
     // Dynamic calendar across multiple years and months
     keyboards.calendarKeyboard(2025, 1, '2025-01-15'),
     keyboards.calendarKeyboard(2025, 12, '2025-12-31'),

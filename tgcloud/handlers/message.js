@@ -5,17 +5,22 @@ import {
   getOrCreateUser,
   updateOnboardingStep,
   setUserCyclePrefs,
+  setUserMode,
   updateTimezone,
   upsertDailyLog,
+  getUserToday,
+  getUserPeriods,
+  getDailyLog,
   isUpdateProcessed,
   recordProcessedUpdate,
 } from '../lib/services.js';
 import { resolveCityToTimezone } from '../lib/timezone.js';
 import { MESSAGES, escapeHtml } from '../lib/i18n.js';
-import { formatDisplayDate } from '../lib/cycle.js';
+import { formatDisplayDate, parseISODate, formatISODate } from '../lib/cycle.js';
 import { renderStep } from '../lib/onboarding.js';
 import { handleCommand } from '../lib/command_router.js';
-import { formatDailyLogCard } from '../lib/ui.js';
+import { formatDailyLogCard, formatQuickCaptureCard, formatHomeCard } from '../lib/ui.js';
+import { parseQuickCapture } from '../lib/nlp.js';
 import { formatSafeErrorLog, formatGenericError } from '../lib/errors.js';
 
 export default async function (message, ctx) {
@@ -129,14 +134,54 @@ export default async function (message, ctx) {
       return;
     }
 
+    if (user.onboardingStep === 'awaiting_due_date') {
+      const parsedDate = parseISODate(text);
+      if (parsedDate) {
+        const iso = formatISODate(parsedDate);
+        await setUserMode(user, 'pregnancy', { pregnancyDueDate: iso });
+        await updateOnboardingStep(user, 'done');
+        const periodsList = await getUserPeriods(user.id);
+        const todayStr = getUserToday(user);
+        const todayLog = await getDailyLog(user.id, todayStr);
+        const card = formatHomeCard(user, periodsList, todayLog, todayStr);
+        await api.sendMessage({
+          chat_id: chatId,
+          text: `🤰 <b>Due date set to ${formatDisplayDate(iso)}!</b>\n\n${card.text}`,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+      } else {
+        await api.sendMessage({
+          chat_id: chatId,
+          text: 'Please enter your estimated due date in YYYY-MM-DD format (for example 2027-04-15):',
+          parse_mode: 'HTML',
+        });
+      }
+      return;
+    }
+
     // Mid-onboarding general text: resume current step
     if (user.onboardingStep && user.onboardingStep !== 'done') {
       await renderStep(user.onboardingStep, user, chatId, true);
       return;
     }
 
-    // General text from an onboarded user: offer Home card
+    // General text from an onboarded user: check natural language quick capture first
     if (user.consentAt) {
+      const todayStr = getUserToday(user);
+      const parsed = parseQuickCapture(text, todayStr);
+      if (parsed.isMatch) {
+        await updateOnboardingStep(user, `quick:${JSON.stringify(parsed)}`);
+        const card = formatQuickCaptureCard(parsed);
+        await api.sendMessage({
+          chat_id: chatId,
+          text: card.text,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+        return;
+      }
+
       await handleCommand('/home', user, chatId, '/home', message);
     }
   } catch (err) {

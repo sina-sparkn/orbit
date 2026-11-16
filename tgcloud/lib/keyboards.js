@@ -2,6 +2,7 @@
 
 import { addDays, formatDisplayDate, formatISODate, parseISODate } from './cycle.js';
 import { COMMON_CITIES } from './timezone.js';
+import { TRACKING_MODES, CONTRACEPTION_TYPES } from './modes.js';
 
 export function privacyKeyboard() {
   return {
@@ -151,15 +152,17 @@ export function settingsKeyboard(user) {
   const remindIcon = user.remindersOn ? '🔔 Enabled' : '🔕 Disabled';
   const fertileIcon = user.fertileMsgsOn ? '🌸 Enabled' : '⚪ Disabled';
   const teenIcon = user.isTeen ? '👧 Teen rhythm (21–45d)' : '👩 Adult rhythm (24–38d)';
-  const pregIcon = user.isPregnant ? '🤰 Active' : 'Inactive';
+  const currentMode = user.mode || (user.isPregnant ? 'pregnancy' : 'tracking');
+  const modeTitle = TRACKING_MODES[currentMode]?.shortLabel || 'Cycle Tracking';
 
   return {
     inline_keyboard: [
+      [{ text: `🔄 Tracking Mode: ${modeTitle}`, callback_data: 'menu:modes' }],
       [{ text: `Timezone: ${user.tz || 'UTC'}`, callback_data: 'set_tz' }],
       [{ text: `Heads-up when I open bot: ${remindIcon}`, callback_data: 'toggle_reminders' }],
       [{ text: `Fertile Alerts: ${fertileIcon}`, callback_data: 'toggle_fertile' }],
       [{ text: teenIcon, callback_data: 'toggle_teen' }],
-      [{ text: `Pregnancy Mode: ${pregIcon}`, callback_data: 'toggle_pregnancy' }],
+      [{ text: `Pregnancy Mode: ${user.isPregnant ? 'Active' : 'Inactive'}`, callback_data: 'toggle_pregnancy' }],
       [{ text: '🗑 Delete my data', callback_data: 'menu:delete_data' }],
     ],
   };
@@ -374,3 +377,46 @@ export function welcomeKeyboard() {
     inline_keyboard: [[{ text: 'Continue', callback_data: 'ob:welcome:next' }]],
   };
 }
+
+export function modesMenuKeyboard(currentMode = 'tracking') {
+  const rows = [];
+  for (const [key, meta] of Object.entries(TRACKING_MODES)) {
+    const isCurrent = key === currentMode;
+    const check = isCurrent ? ' (Active)' : '';
+    rows.push([{ text: `${meta.icon} ${meta.title}${check}`, callback_data: `mode:set:${key}` }]);
+  }
+  rows.push([{ text: 'Back to Settings', callback_data: 'menu:settings' }]);
+  return { inline_keyboard: rows };
+}
+
+export function pregnancySetupKeyboard(hasLmp = false) {
+  const rows = [];
+  if (hasLmp) {
+    rows.push([{ text: 'Calculate from Last Period', callback_data: 'mode:preg_lmp' }]);
+  }
+  rows.push([{ text: 'Type Estimated Due Date', callback_data: 'mode:preg_prompt' }]);
+  rows.push([{ text: 'Back to Modes', callback_data: 'menu:modes' }]);
+  return { inline_keyboard: rows };
+}
+
+export function contraceptionTypeKeyboard(currentType = null) {
+  const rows = [];
+  for (const [key, label] of Object.entries(CONTRACEPTION_TYPES)) {
+    const active = key === currentType ? ' (Selected)' : '';
+    rows.push([{ text: `${label}${active}`, callback_data: `mode:contra:${key}` }]);
+  }
+  rows.push([{ text: 'Back to Modes', callback_data: 'menu:modes' }]);
+  return { inline_keyboard: rows };
+}
+
+export function quickCaptureKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: '✅ Confirm & Save', callback_data: 'quick_log:confirm' },
+        { text: '❌ Cancel', callback_data: 'quick_log:cancel' },
+      ],
+    ],
+  };
+}
+

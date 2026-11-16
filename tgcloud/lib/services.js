@@ -51,11 +51,29 @@ export async function setUserCyclePrefs(user, prefs) {
   if (prefs.fertileMsgsOn !== undefined) updateObj.fertileMsgsOn = prefs.fertileMsgsOn;
   if (prefs.isTeen !== undefined) updateObj.isTeen = prefs.isTeen;
   if (prefs.isPregnant !== undefined) updateObj.isPregnant = prefs.isPregnant;
+  if (prefs.mode !== undefined) updateObj.mode = prefs.mode;
+  if (prefs.contraceptionType !== undefined) updateObj.contraceptionType = prefs.contraceptionType;
+  if (prefs.pregnancyDueDate !== undefined) updateObj.pregnancyDueDate = prefs.pregnancyDueDate;
+  if (prefs.postpartumDate !== undefined) updateObj.postpartumDate = prefs.postpartumDate;
+  if (prefs.lutealPhaseLength !== undefined) updateObj.lutealPhaseLength = prefs.lutealPhaseLength;
 
   if (Object.keys(updateObj).length > 0) {
     await db.update(users).set(updateObj).where(eq(users.id, user.id)).run();
     Object.assign(user, updateObj);
   }
+}
+
+export async function setUserMode(user, mode, extra = {}) {
+  const prefs = { mode, ...extra };
+  if (mode === 'pregnancy') {
+    prefs.isPregnant = true;
+    prefs.predictionsPaused = true;
+  } else if (user.isPregnant && mode !== 'pregnancy') {
+    prefs.isPregnant = false;
+    prefs.predictionsPaused = false;
+  }
+  await setUserCyclePrefs(user, prefs);
+  return user;
 }
 
 export async function grantConsent(user, version = '1.0') {
