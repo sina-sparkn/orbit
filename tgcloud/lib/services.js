@@ -3,8 +3,9 @@
 import { db } from 'sdk';
 import { eq, and } from 'sdk/db';
 import { users, periods, dailyLogs, processedUpdates } from '../schema.js';
-import { parseISODate, diffDays, formatISODate } from './cycle.js';
+import { parseISODate, diffDays, formatISODate, predictCycle } from './cycle.js';
 import { DomainError, ERROR_CODES } from './errors.js';
+import { cancelSchedule, syncSchedule } from './relay.js';
 
 export function getUserToday(user) {
   try {
@@ -146,6 +147,16 @@ export async function logPeriodStart(user, startDate, options = {}) {
     user.isApproximatePeriod = false;
   }
 
+  if (user.pushOn) {
+    try {
+      const allPeriods = await getUserPeriods(user.id);
+      const prediction = predictCycle(allPeriods, user);
+      await syncSchedule(user, prediction);
+    } catch {
+      // Non-blocking
+    }
+  }
+
   return { period: res[0], promptGap, gapDays, alreadyLogged: false };
 }
 
@@ -185,6 +196,16 @@ export async function logPeriodEnd(user, endDate, periodId = null) {
   }
 
   await db.update(periods).set({ endDate }).where(eq(periods.id, target.id)).run();
+
+  if (user.pushOn) {
+    try {
+      const allPeriods = await getUserPeriods(user.id);
+      const prediction = predictCycle(allPeriods, user);
+      await syncSchedule(user, prediction);
+    } catch {
+      // Non-blocking
+    }
+  }
 
   const duration = diffDays(parseISODate(target.startDate), parseISODate(endDate)) + 1;
   const warning = duration > 10 ? `Period duration is ${duration} days (longer than the typical 3–8 days).` : null;
@@ -370,6 +391,15 @@ export async function exportUserData(user) {
 }
 
 export async function deleteUserData(user) {
+  // Cancel active notifications on Cloudflare Worker relay
+  if (user?.tgId) {
+    try {
+      await cancelSchedule(user.tgId);
+    } catch {
+      // Non-blocking: local erasure MUST proceed even if external network fails
+    }
+  }
+
   // Cascading manual deletion: children first, then parent
   await db.delete(dailyLogs).where(eq(dailyLogs.userId, user.id)).run();
   await db.delete(periods).where(eq(periods.userId, user.id)).run();

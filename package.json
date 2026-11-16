@@ -6,7 +6,7 @@
     "@tgcloud/cli": "^0.2.0"
   },
   "scripts": {
-    "test": "node --test tests_tgcloud/",
+    "test": "node --test tests_tgcloud/ relay/test/",
     "migrate": "tgcloud migrate",
     "deploy": "tgcloud migrate --local --yes && tgcloud push",
     "status": "tgcloud status",

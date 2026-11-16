@@ -1,6 +1,7 @@
 // tgcloud/handlers/callback_query.js — Handles all inline button interactions.
 
 import { api } from 'sdk';
+import { db, eq } from 'sdk/db';
 import { users } from '../schema.js';
 import {
   getOrCreateUser,
@@ -48,6 +49,7 @@ import {
   formatModesCard,
   formatContraceptionSelectCard,
   formatPregnancySetupCard,
+  formatPushConsentCard,
   painKeyboard,
   mucusKeyboard,
   wizardDurationKeyboard,
@@ -67,6 +69,7 @@ import {
 } from '../lib/cycle.js';
 import { getTimezoneForHour } from '../lib/timezone.js';
 import { getCatchUpBanners } from '../lib/reminders.js';
+import { syncSchedule, cancelSchedule } from '../lib/relay.js';
 import { formatSafeErrorLog, formatGenericError } from '../lib/errors.js';
 import { canRouteCallback } from '../lib/callback_router.js';
 
@@ -198,6 +201,150 @@ export default async function (callbackQuery, ctx) {
       await api.editMessageReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
+        reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
+    // ----------------------------------------------------
+    // Phase 3: Proactive Scheduled Reminders & Actions (rm:*)
+    // ----------------------------------------------------
+    if (data === 'rm:toggle_push') {
+      if (!user.pushConsentAt) {
+        const card = formatPushConsentCard();
+        await api.sendMessage({
+          chat_id: chatId,
+          text: card.text,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+        return;
+      }
+      const nextVal = !user.pushOn;
+      await db.update(users).set({ pushOn: nextVal }).where(eq(users.id, user.id)).run();
+      user.pushOn = nextVal;
+      if (nextVal) {
+        const periodsList = await getUserPeriods(user.id);
+        const prediction = predictCycle(periodsList, user);
+        await syncSchedule(user, prediction);
+      } else {
+        await cancelSchedule(user.tgId);
+      }
+      await api.editMessageReplyMarkup({
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
+    if (data === 'rm:toggle_discreet') {
+      const nextVal = !user.discreet;
+      await db.update(users).set({ discreet: nextVal }).where(eq(users.id, user.id)).run();
+      user.discreet = nextVal;
+      if (user.pushOn) {
+        const periodsList = await getUserPeriods(user.id);
+        const prediction = predictCycle(periodsList, user);
+        await syncSchedule(user, prediction);
+      }
+      await api.editMessageReplyMarkup({
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
+    if (data === 'rm:consent_push') {
+      const nowIso = new Date().toISOString();
+      await db
+        .update(users)
+        .set({
+          pushOn: true,
+          pushConsentAt: nowIso,
+          pushConsentVersion: '1.0',
+        })
+        .where(eq(users.id, user.id))
+        .run();
+      user.pushOn = true;
+      user.pushConsentAt = nowIso;
+      user.pushConsentVersion = '1.0';
+
+      const periodsList = await getUserPeriods(user.id);
+      const prediction = predictCycle(periodsList, user);
+      await syncSchedule(user, prediction);
+
+      await api.sendMessage({
+        chat_id: chatId,
+        text: '✅ <b>Proactive reminders enabled.</b> Orbit will send gentle notifications at your scheduled time. You can adjust timing or switch to Discreet mode in Settings.',
+        parse_mode: 'HTML',
+        reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
+    if (data === 'rm:decline_push') {
+      await api.sendMessage({
+        chat_id: chatId,
+        text: 'Proactive reminders remain disabled. You can check your cycle anytime with /start or /status.',
+        reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
+    if (data === 'rm:open') {
+      const today = getUserToday(user);
+      const periodsList = await getUserPeriods(user.id);
+      const dailyLog = await getDailyLog(user.id, today);
+      const homeCard = formatHomeCard(user, periodsList, dailyLog, today);
+      await api.sendMessage({
+        chat_id: chatId,
+        text: homeCard.text,
+        parse_mode: 'HTML',
+        reply_markup: homeCard.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'rm:started_today') {
+      const today = getUserToday(user);
+      try {
+        await logPeriodStart(user, today);
+      } catch {
+        // Period might already be active or logged
+      }
+      const periodsList = await getUserPeriods(user.id);
+      const dailyLog = await getDailyLog(user.id, today);
+      const homeCard = formatHomeCard(user, periodsList, dailyLog, today);
+      await api.sendMessage({
+        chat_id: chatId,
+        text: `🩸 <b>Period start recorded for today (${today}).</b>\n\n` + homeCard.text,
+        parse_mode: 'HTML',
+        reply_markup: homeCard.reply_markup,
+      });
+      return;
+    }
+
+    if (data === 'rm:snooze_1h') {
+      const snoozeKind =
+        user.mode === 'contraception' && user.contraceptionType === 'pill' ? 'pill' : 'daily_log';
+      const periodsList = await getUserPeriods(user.id);
+      const prediction = predictCycle(periodsList, user);
+      await syncSchedule(user, prediction, new Date(), { snoozeKind });
+      await api.sendMessage({
+        chat_id: chatId,
+        text: '⏰ Snoozed for 1 hour. Orbit will send a reminder then.',
+      });
+      return;
+    }
+
+    if (data === 'rm:mute') {
+      await db.update(users).set({ pushOn: false }).where(eq(users.id, user.id)).run();
+      user.pushOn = false;
+      await cancelSchedule(user.tgId);
+      await api.sendMessage({
+        chat_id: chatId,
+        text: '🔕 Proactive reminders paused. You can turn them back on in Settings anytime.',
         reply_markup: settingsKeyboard(user),
       });
       return;

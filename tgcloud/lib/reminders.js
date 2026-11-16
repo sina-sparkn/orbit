@@ -1,6 +1,6 @@
-// tgcloud/lib/reminders.js — Pure catch-up banner builder for in-bot reminders.
+// tgcloud/lib/reminders.js — Pure catch-up banner builder and Cloudflare Worker proactive schedule builder.
 
-import { parseISODate, formatISODate, diffDays, formatDisplayDate, formatDateRange } from './cycle.js';
+import { parseISODate, formatISODate, diffDays, formatDisplayDate, formatDateRange, addDays } from './cycle.js';
 
 /**
  * Pure function to build active catch-up notification banners.
@@ -62,4 +62,234 @@ export function getCatchUpBanners(user, prediction, todayInput = new Date()) {
   }
 
   return banners;
+}
+
+/**
+ * Converts a specific local date and time in an IANA timezone into a UTC Date.
+ */
+export function localToUtc(year, month, day, hour, minute, tz = 'UTC') {
+  const targetUtcGuess = new Date(Date.UTC(year, month - 1, day, hour, minute));
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+      hour12: false,
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+      hour12: false,
+    });
+  }
+
+  function getTzParts(d) {
+    const parts = formatter.formatToParts(d);
+    const p = {};
+    for (const part of parts) p[part.type] = parseInt(part.value, 10);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second);
+  }
+
+  const guessInTz = getTzParts(targetUtcGuess);
+  const offset = guessInTz - targetUtcGuess.getTime();
+  return new Date(targetUtcGuess.getTime() - offset);
+}
+
+/**
+ * Extracts year, month, day, hour, minute for a Date in a specific IANA timezone.
+ */
+export function getUserLocalParts(date, tz = 'UTC') {
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      hour12: false,
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      hour12: false,
+    });
+  }
+
+  const parts = formatter.formatToParts(date);
+  const p = {};
+  for (const part of parts) p[part.type] = parseInt(part.value, 10);
+  return {
+    year: p.year,
+    month: p.month,
+    day: p.day,
+    hour: p.hour % 24,
+    minute: p.minute,
+  };
+}
+
+/**
+ * Checks if a given hour and minute falls within quiet hours.
+ */
+export function isQuietHour(hour, minute, quietStart = '22:00', quietEnd = '08:00') {
+  if (!quietStart || !quietEnd) return false;
+  const [qsH, qsM] = quietStart.split(':').map(Number);
+  const [qeH, qeM] = quietEnd.split(':').map(Number);
+  const currentMinutes = hour * 60 + minute;
+  const startMinutes = (qsH || 0) * 60 + (qsM || 0);
+  const endMinutes = (qeH || 0) * 60 + (qeM || 0);
+
+  if (startMinutes <= endMinutes) {
+    return currentMinutes >= startMinutes && currentMinutes < endMinutes;
+  }
+  return currentMinutes >= startMinutes || currentMinutes < endMinutes;
+}
+
+/**
+ * Clamps hour & minute outside quiet hours to quietEnd if necessary.
+ */
+export function clampToQuietHours(hour, minute, quietStart = '22:00', quietEnd = '08:00') {
+  if (!isQuietHour(hour, minute, quietStart, quietEnd)) {
+    return { hour, minute };
+  }
+  const [qeH, qeM] = quietEnd.split(':').map(Number);
+  return { hour: qeH || 8, minute: qeM || 0 };
+}
+
+/**
+ * Pure function to build the proactive reminder schedule for Cloudflare Worker.
+ *
+ * Privacy Invariant: Schedule items contain ZERO health data (no flow, symptoms, moods, or notes).
+ * Only fixed kinds ('daily_log', 'pill', 'period_soon', 'period_late', 'fertile_start') and UTC timestamps.
+ *
+ * @param {Object} user - User settings from database
+ * @param {Object} prediction - Prediction object from predictCycle()
+ * @param {Date} [now=new Date()] - Reference timestamp
+ * @returns {Array<{ kind: string, fireAtUtc: string, repeatDaily: boolean, expiresAt: string }>}
+ */
+export function buildSchedule(user, prediction, now = new Date(), options = {}) {
+  if (!user || !user.pushOn || !user.pushConsentAt) return [];
+
+  const tz = user.timezone || user.tz || 'UTC';
+  const quietStart = user.quietStart || '22:00';
+  const quietEnd = user.quietEnd || '08:00';
+  const remindTime = user.remindTime || '09:00';
+  let [rHour, rMin] = remindTime.split(':').map(Number);
+  if (isNaN(rHour)) rHour = 9;
+  if (isNaN(rMin)) rMin = 0;
+
+  // Clamp remindTime if inside quiet hours
+  const clamped = clampToQuietHours(rHour, rMin, quietStart, quietEnd);
+  rHour = clamped.hour;
+  rMin = clamped.minute;
+
+  const nowParts = getUserLocalParts(now, tz);
+  const items = [];
+  const maxHorizonMs = 45 * 86400000;
+  const maxUtc = new Date(now.getTime() + maxHorizonMs);
+
+  // 1. Daily check-in / Pill reminder
+  const dailyKind = user.mode === 'contraception' && user.contraceptionType === 'pill' ? 'pill' : 'daily_log';
+
+  let firstDailyUtc = localToUtc(nowParts.year, nowParts.month, nowParts.day, rHour, rMin, tz);
+  if (firstDailyUtc <= now) {
+    const tomorrowLocal = new Date(Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day + 1));
+    firstDailyUtc = localToUtc(
+      tomorrowLocal.getUTCFullYear(),
+      tomorrowLocal.getUTCMonth() + 1,
+      tomorrowLocal.getUTCDate(),
+      rHour,
+      rMin,
+      tz
+    );
+  }
+
+  items.push({
+    kind: dailyKind,
+    fireAtUtc: firstDailyUtc.toISOString(),
+    repeatDaily: true,
+    expiresAt: maxUtc.toISOString(),
+  });
+
+  // Optional 1-hour snooze item
+  if (options.snoozeKind) {
+    items.push({
+      kind: options.snoozeKind,
+      fireAtUtc: new Date(now.getTime() + 3600000).toISOString(),
+      repeatDaily: false,
+      expiresAt: new Date(now.getTime() + 7200000).toISOString(),
+    });
+  }
+
+  // 2. Cycle-related predictions
+  const isPregnantMode = user.isPregnant || user.mode === 'pregnancy';
+  if (!isPregnantMode && !user.predictionsPaused && user.remindersOn && prediction) {
+    // A. Period Soon
+    if (prediction.nextPeriodRange?.start) {
+      const daysBefore = typeof user.remindDaysBefore === 'number' ? user.remindDaysBefore : 2;
+      const targetDate = addDays(prediction.nextPeriodRange.start, -daysBefore);
+      const targetParts = getUserLocalParts(targetDate, tz);
+      const soonUtc = localToUtc(targetParts.year, targetParts.month, targetParts.day, rHour, rMin, tz);
+
+      if (soonUtc > now && soonUtc < maxUtc) {
+        items.push({
+          kind: 'period_soon',
+          fireAtUtc: soonUtc.toISOString(),
+          repeatDaily: false,
+          expiresAt: new Date(soonUtc.getTime() + 2 * 86400000).toISOString(),
+        });
+      }
+    }
+
+    // B. Period Late
+    if (prediction.nextPeriodRange?.end) {
+      const targetDate = addDays(prediction.nextPeriodRange.end, 1);
+      const targetParts = getUserLocalParts(targetDate, tz);
+      const lateUtc = localToUtc(targetParts.year, targetParts.month, targetParts.day, rHour, rMin, tz);
+
+      if (lateUtc > now && lateUtc < maxUtc) {
+        items.push({
+          kind: 'period_late',
+          fireAtUtc: lateUtc.toISOString(),
+          repeatDaily: false,
+          expiresAt: new Date(lateUtc.getTime() + 5 * 86400000).toISOString(),
+        });
+      }
+    }
+
+    // C. Fertile Window Start (Opt-in via user.fertileMsgsOn)
+    if (user.fertileMsgsOn && prediction.fertileRange?.start) {
+      const targetDate = prediction.fertileRange.start;
+      const targetParts = getUserLocalParts(targetDate, tz);
+      const fertileUtc = localToUtc(targetParts.year, targetParts.month, targetParts.day, rHour, rMin, tz);
+
+      if (fertileUtc > now && fertileUtc < maxUtc) {
+        items.push({
+          kind: 'fertile_start',
+          fireAtUtc: fertileUtc.toISOString(),
+          repeatDaily: false,
+          expiresAt: new Date(fertileUtc.getTime() + 2 * 86400000).toISOString(),
+        });
+      }
+    }
+  }
+
+  return items;
 }

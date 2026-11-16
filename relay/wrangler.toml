@@ -1,0 +1,11 @@
+name = "orbit-reminder-relay"
+main = "src/index.js"
+compatibility_date = "2024-01-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "orbit-relay-d1"
+database_id = "placeholder-replace-with-d1-id"

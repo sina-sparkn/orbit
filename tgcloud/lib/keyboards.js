@@ -150,20 +150,43 @@ export function allSetKeyboard() {
 
 export function settingsKeyboard(user) {
   const remindIcon = user.remindersOn ? '🔔 Enabled' : '🔕 Disabled';
+  const pushIcon = user.pushOn ? '🔔 Proactive Push: ON' : '🔕 Proactive Push: OFF';
+  const discreetIcon = user.discreet ? '🔒 Mode: Discreet (🌙 Orbit)' : '🔓 Mode: Detailed';
   const fertileIcon = user.fertileMsgsOn ? '🌸 Enabled' : '⚪ Disabled';
   const teenIcon = user.isTeen ? '👧 Teen rhythm (21–45d)' : '👩 Adult rhythm (24–38d)';
   const currentMode = user.mode || (user.isPregnant ? 'pregnancy' : 'tracking');
   const modeTitle = TRACKING_MODES[currentMode]?.shortLabel || 'Cycle Tracking';
 
+  const rows = [
+    [{ text: `🔄 Tracking Mode: ${modeTitle}`, callback_data: 'menu:modes' }],
+    [{ text: `Timezone: ${user.tz || 'UTC'}`, callback_data: 'set_tz' }],
+    [{ text: `Heads-up when I open bot: ${remindIcon}`, callback_data: 'toggle_reminders' }],
+    [{ text: pushIcon, callback_data: 'rm:toggle_push' }],
+  ];
+
+  if (user.pushOn) {
+    rows.push([{ text: discreetIcon, callback_data: 'rm:toggle_discreet' }]);
+  }
+
+  rows.push(
+    [{ text: `Fertile Alerts: ${fertileIcon}`, callback_data: 'toggle_fertile' }],
+    [{ text: teenIcon, callback_data: 'toggle_teen' }],
+    [{ text: `Pregnancy Mode: ${user.isPregnant ? 'Active' : 'Inactive'}`, callback_data: 'toggle_pregnancy' }],
+    [{ text: '🗑 Delete my data', callback_data: 'menu:delete_data' }]
+  );
+
+  return {
+    inline_keyboard: rows,
+  };
+}
+
+export function pushConsentKeyboard() {
   return {
     inline_keyboard: [
-      [{ text: `🔄 Tracking Mode: ${modeTitle}`, callback_data: 'menu:modes' }],
-      [{ text: `Timezone: ${user.tz || 'UTC'}`, callback_data: 'set_tz' }],
-      [{ text: `Heads-up when I open bot: ${remindIcon}`, callback_data: 'toggle_reminders' }],
-      [{ text: `Fertile Alerts: ${fertileIcon}`, callback_data: 'toggle_fertile' }],
-      [{ text: teenIcon, callback_data: 'toggle_teen' }],
-      [{ text: `Pregnancy Mode: ${user.isPregnant ? 'Active' : 'Inactive'}`, callback_data: 'toggle_pregnancy' }],
-      [{ text: '🗑 Delete my data', callback_data: 'menu:delete_data' }],
+      [
+        { text: '✅ Agree & Enable', callback_data: 'rm:consent_push' },
+        { text: '❌ Not Now', callback_data: 'rm:decline_push' },
+      ],
     ],
   };
 }

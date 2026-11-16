@@ -94,6 +94,16 @@ export const CALLBACK_ROUTES = [
   { id: 'ob:approx', match: (d) => d.startsWith('ob:approx:') },
   { id: 'ob:clen', match: (d) => d.startsWith('ob:clen:') },
   { id: 'ob:remind', match: (d) => d.startsWith('ob:remind:') },
+
+  // 7. Proactive Reminder & Notification actions (rm:*)
+  { id: 'rm:open', match: (d) => d === 'rm:open' },
+  { id: 'rm:started_today', match: (d) => d === 'rm:started_today' },
+  { id: 'rm:snooze_1h', match: (d) => d === 'rm:snooze_1h' },
+  { id: 'rm:mute', match: (d) => d === 'rm:mute' },
+  { id: 'rm:toggle_push', match: (d) => d === 'rm:toggle_push' },
+  { id: 'rm:toggle_discreet', match: (d) => d === 'rm:toggle_discreet' },
+  { id: 'rm:consent_push', match: (d) => d === 'rm:consent_push' },
+  { id: 'rm:decline_push', match: (d) => d === 'rm:decline_push' },
 ];
 
 /**

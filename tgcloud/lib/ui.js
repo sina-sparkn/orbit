@@ -36,6 +36,7 @@ import {
   pregnancySetupKeyboard,
   contraceptionTypeKeyboard,
   quickCaptureKeyboard,
+  pushConsentKeyboard,
 } from './keyboards.js';
 
 // --- KEYBOARD BUILDERS ---
@@ -573,3 +574,22 @@ export function formatPregnancySetupCard(user, hasLmp = false) {
 }
 
 
+
+export function formatPushConsentCard() {
+  const text =
+    `🔔 <b>Proactive Scheduled Reminders</b>\n\n` +
+    `Orbit can send gentle notifications even when the bot is closed:\n` +
+    `• Daily check-in or pill reminder at your chosen time\n` +
+    `• Heads-up 2 days before your predicted period\n` +
+    `• Notice if your period is late\n\n` +
+    `🛡 <b>Privacy Architecture:</b>\n` +
+    `Proactive notifications are scheduled via an isolated Cloudflare Worker relay. ` +
+    `The relay receives <b>ONLY</b> your anonymous Telegram chat ID, language, and timestamp.\n` +
+    `<b>ZERO health data</b> (dates, flow, symptoms, moods, or notes) is ever shared with or stored on the relay.\n\n` +
+    `Would you like to enable proactive push notifications?`;
+
+  return {
+    text,
+    reply_markup: pushConsentKeyboard(),
+  };
+}

@@ -25,6 +25,14 @@ export const users = table('users', {
   pregnancyDueDate:   text('pregnancy_due_date'),
   postpartumDate:     text('postpartum_date'),
   lutealPhaseLength:  integer('luteal_phase_length').default(14),
+  // --- Phase 3: Proactive Notifications & Cloudflare Relay ---
+  pushOn:              boolean('push_on').default(false),
+  discreet:            boolean('discreet').default(true),
+  relayDirty:          boolean('relay_dirty').default(false),
+  quietStart:          text('quiet_start').default('22:00'),
+  quietEnd:            text('quiet_end').default('08:00'),
+  pushConsentAt:       text('push_consent_at'),
+  pushConsentVersion:  text('push_consent_version'),
   createdAt:          text('created_at').notNull(),
 }, (t) => ({
   tgIdIdx: index('idx_users_tg_id').on(t.tgId),
