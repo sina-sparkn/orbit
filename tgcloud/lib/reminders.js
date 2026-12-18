@@ -1,11 +1,12 @@
 // tgcloud/lib/reminders.js — Pure catch-up banner builder and Cloudflare Worker proactive schedule builder.
 
 import { parseISODate, formatISODate, diffDays, formatDisplayDate, formatDateRange, addDays } from './cycle.js';
+import { formatLocalizedDate, formatLocalizedDateRange, toPersianDigits } from './i18n.js';
 
 /**
  * Pure function to build active catch-up notification banners.
  *
- * @param {Object} user - User settings ({ remindersOn, fertileMsgsOn, isPregnant, predictionsPaused })
+ * @param {Object} user - User settings ({ remindersOn, fertileMsgsOn, isPregnant, predictionsPaused, lang })
  * @param {Object} prediction - Prediction object from predictCycle()
  * @param {string|Date} todayInput - User's local date
  * @returns {Array<{ type: string, text: string }>} Array of banner objects
@@ -18,14 +19,19 @@ export function getCatchUpBanners(user, prediction, todayInput = new Date()) {
   const today = parseISODate(formatISODate(todayInput));
   if (!today) return [];
 
+  const isFa = user.lang !== 'en';
   const banners = [];
 
   // 1. Period Late Banner
   if (prediction.isLate && prediction.daysLate > 0) {
-    const daysStr = prediction.daysLate === 1 ? '1 day' : `${prediction.daysLate} days`;
+    const daysStr = isFa
+      ? `${toPersianDigits(prediction.daysLate)} روز`
+      : (prediction.daysLate === 1 ? '1 day' : `${prediction.daysLate} days`);
     banners.push({
       type: 'period_late',
-      text: `⚠️ <b>Period heads-up:</b> your period was estimated around ${formatDisplayDate(prediction.nextPeriodRange.end)} (${daysStr} past estimated range).`,
+      text: isFa
+        ? `⚠️ <b>یادآور پریود</b>\nپریود شما حدود ${daysStr} از بازه تخمینی (${formatLocalizedDate(prediction.nextPeriodRange.end, 'fa')}) گذشته است.`
+        : `⚠️ <b>Period heads-up:</b>\nYour period is ${daysStr} past estimated range (${formatDisplayDate(prediction.nextPeriodRange.end)}).`,
     });
     return banners; // Late banner takes priority over period soon
   }
@@ -34,14 +40,18 @@ export function getCatchUpBanners(user, prediction, todayInput = new Date()) {
   if (prediction.nextPeriodRange && prediction.nextPeriodRange.start) {
     const daysUntil = diffDays(today, prediction.nextPeriodRange.start);
     if (daysUntil >= 0 && daysUntil <= 2) {
-      const rangeStr = formatDateRange(prediction.nextPeriodRange.start, prediction.nextPeriodRange.end);
-      let timeText = 'around today';
-      if (daysUntil === 1) timeText = 'in ~1 day';
-      if (daysUntil === 2) timeText = 'in ~2 days';
+      const rangeStr = isFa
+        ? formatLocalizedDateRange(prediction.nextPeriodRange.start, prediction.nextPeriodRange.end, 'fa')
+        : formatDateRange(prediction.nextPeriodRange.start, prediction.nextPeriodRange.end);
+      let timeText = isFa ? 'حدود امروز' : 'around today';
+      if (daysUntil === 1) timeText = isFa ? 'تا حدود ۱ روز آینده' : 'in ~1 day';
+      if (daysUntil === 2) timeText = isFa ? 'تا حدود ۲ روز آینده' : 'in ~2 days';
 
       banners.push({
         type: 'period_soon',
-        text: `🔔 <b>Heads-up:</b> your period is expected ${timeText} (${rangeStr}).`,
+        text: isFa
+          ? `🔔 <b>یادآور ملایم</b>\nشروع پریود شما ${timeText} تخمین زده شده است.\n<i>${rangeStr}</i>`
+          : `🔔 <b>Heads-up</b>\nYour period is estimated to begin ${timeText}.\n<i>${rangeStr}</i>`,
       });
     }
   }
@@ -53,10 +63,14 @@ export function getCatchUpBanners(user, prediction, todayInput = new Date()) {
       today.getTime() <= prediction.fertileRange.end.getTime();
 
     if (isWithinFertile) {
-      const rangeStr = formatDateRange(prediction.fertileRange.start, prediction.fertileRange.end);
+      const rangeStr = isFa
+        ? formatLocalizedDateRange(prediction.fertileRange.start, prediction.fertileRange.end, 'fa')
+        : formatDateRange(prediction.fertileRange.start, prediction.fertileRange.end);
       banners.push({
         type: 'fertile_window',
-        text: `🌸 <b>Fertile window:</b> estimated ${rangeStr}.`,
+        text: isFa
+          ? `🌸 <b>پنجره باروری (تخمینی)</b>\n${rangeStr}\n<i>بر اساس ریتم تقویمی — برای پیشگیری از بارداری قابل اتکا نیست.</i>`
+          : `🌸 <b>Fertile window (estimated)</b>\n${rangeStr}\n<i>Calendar estimate only — not reliable for contraception.</i>`,
       });
     }
   }
@@ -173,6 +187,11 @@ export function clampToQuietHours(hour, minute, quietStart = '22:00', quietEnd =
   return { hour: qeH || 8, minute: qeM || 0 };
 }
 
+export function getDefaultRemindTime(tgId) {
+  const offsetMin = Math.abs(Math.trunc(Number(tgId) || 0)) % 15;
+  return `09:${String(offsetMin).padStart(2, '0')}`;
+}
+
 /**
  * Pure function to build the proactive reminder schedule for Cloudflare Worker.
  *
@@ -190,7 +209,7 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
   const tz = user.timezone || user.tz || 'UTC';
   const quietStart = user.quietStart || '22:00';
   const quietEnd = user.quietEnd || '08:00';
-  const remindTime = user.remindTime || '09:00';
+  const remindTime = user.remindTime || getDefaultRemindTime(user.tgId);
   let [rHour, rMin] = remindTime.split(':').map(Number);
   if (isNaN(rHour)) rHour = 9;
   if (isNaN(rMin)) rMin = 0;
@@ -206,7 +225,10 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
   const maxUtc = new Date(now.getTime() + maxHorizonMs);
 
   // 1. Daily check-in / Pill reminder
-  const dailyKind = user.mode === 'contraception' && user.contraceptionType === 'pill' ? 'pill' : 'daily_log';
+  const isPillMode =
+    user.mode === 'contraception' &&
+    (user.contraceptionType === 'pill' || String(user.contraceptionType || '').includes('pill'));
+  const dailyKind = isPillMode ? 'pill' : 'daily_log';
 
   let firstDailyUtc = localToUtc(nowParts.year, nowParts.month, nowParts.day, rHour, rMin, tz);
   if (firstDailyUtc <= now) {
@@ -245,8 +267,14 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
     if (prediction.nextPeriodRange?.start) {
       const daysBefore = typeof user.remindDaysBefore === 'number' ? user.remindDaysBefore : 2;
       const targetDate = addDays(prediction.nextPeriodRange.start, -daysBefore);
-      const targetParts = getUserLocalParts(targetDate, tz);
-      const soonUtc = localToUtc(targetParts.year, targetParts.month, targetParts.day, rHour, rMin, tz);
+      const soonUtc = localToUtc(
+        targetDate.getUTCFullYear(),
+        targetDate.getUTCMonth() + 1,
+        targetDate.getUTCDate(),
+        rHour,
+        rMin,
+        tz,
+      );
 
       if (soonUtc > now && soonUtc < maxUtc) {
         items.push({
@@ -261,8 +289,14 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
     // B. Period Late
     if (prediction.nextPeriodRange?.end) {
       const targetDate = addDays(prediction.nextPeriodRange.end, 1);
-      const targetParts = getUserLocalParts(targetDate, tz);
-      const lateUtc = localToUtc(targetParts.year, targetParts.month, targetParts.day, rHour, rMin, tz);
+      const lateUtc = localToUtc(
+        targetDate.getUTCFullYear(),
+        targetDate.getUTCMonth() + 1,
+        targetDate.getUTCDate(),
+        rHour,
+        rMin,
+        tz,
+      );
 
       if (lateUtc > now && lateUtc < maxUtc) {
         items.push({
@@ -277,8 +311,14 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
     // C. Fertile Window Start (Opt-in via user.fertileMsgsOn)
     if (user.fertileMsgsOn && prediction.fertileRange?.start) {
       const targetDate = prediction.fertileRange.start;
-      const targetParts = getUserLocalParts(targetDate, tz);
-      const fertileUtc = localToUtc(targetParts.year, targetParts.month, targetParts.day, rHour, rMin, tz);
+      const fertileUtc = localToUtc(
+        targetDate.getUTCFullYear(),
+        targetDate.getUTCMonth() + 1,
+        targetDate.getUTCDate(),
+        rHour,
+        rMin,
+        tz,
+      );
 
       if (fertileUtc > now && fertileUtc < maxUtc) {
         items.push({

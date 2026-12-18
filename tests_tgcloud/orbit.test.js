@@ -46,18 +46,18 @@ test('Keyboards have correct structure and options per specification', async () 
   } = await import('../tgcloud/lib/keyboards.js');
 
   // City selection options
-  const cityKb = citySelectionKeyboard();
+  const cityKb = citySelectionKeyboard('en');
   assert(cityKb.inline_keyboard.length >= 4);
 
   // Approx date keyboard contains "More than a month ago"
-  const approxKb = approxDateKeyboard();
+  const approxKb = approxDateKeyboard('en');
   const flatApprox = approxKb.inline_keyboard.flat();
   const monthAgoBtn = flatApprox.find((b) => b.text === 'More than a month ago');
   assert(monthAgoBtn != null);
   assert.equal(monthAgoBtn.callback_data, 'ob:approx:35');
 
   // Cycle length keyboard contains buttons 25 through 35, plus Irregular and Other
-  const clenKb = cycleLengthKeyboard();
+  const clenKb = cycleLengthKeyboard('en');
   const flatClen = clenKb.inline_keyboard.flat();
   for (let l = 25; l <= 35; l++) {
     const btn = flatClen.find((b) => b.text === String(l));
@@ -68,14 +68,14 @@ test('Keyboards have correct structure and options per specification', async () 
   assert(flatClen.some((b) => b.callback_data === 'ob:clen:other'));
 
   // All set card has 3 clear buttons
-  const allSetKb = allSetKeyboard();
+  const allSetKb = allSetKeyboard('en');
   const flatAllSet = allSetKb.inline_keyboard.flat();
   assert(flatAllSet.some((b) => b.text.includes('Log period')));
   assert(flatAllSet.some((b) => b.text.includes('My cycle')));
   assert(flatAllSet.some((b) => b.text.includes('Settings & Privacy')));
 
   // Calendar keyboard navigation
-  const calKb = calendarKeyboard(2025, 6, '2025-06-15');
+  const calKb = calendarKeyboard(2025, 6, '2025-06-15', 'en');
   assert(calKb.inline_keyboard.length >= 4);
 });
 

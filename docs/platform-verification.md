@@ -44,11 +44,14 @@ Execution probe executed directly inside the live V8 isolate returned:
 ```
 
 ### Architectural Implications:
-1. `globalThis.crypto` and `crypto.subtle` are fully standard and operational in the V8 isolate. AES-GCM key generation and encryption/decryption are cryptographically supported.
-2. Because there is **no secret manager or environment variable injection** at runtime, any encryption key would either have to be derived from user-held data, hardcoded into source code (which is insecure and violates Rule 9.3 of `AGENTS.md`: *"The key comes from env or a secret manager, never from the DB"*), or stored in the database.
-3. In accordance with the prompt's instructions for Phase 5:
-   *"Privacy: encrypt sensitive fields ONLY if Phase 0 finds a real secret store. Otherwise state plainly in /privacy what is not protected (tgId is stored, data lives on the platform, bot chats aren't end-to-end encrypted)."*
-   Therefore, we will not introduce artificial key hardcoding. Instead, we ensure full transparency in `/privacy`.
+1. `globalThis.crypto` and `crypto.subtle` are fully standard and operational in the V8 isolate. AES-256-GCM key generation and encryption/decryption are cryptographically supported.
+2. Because bare TGCloud does **not** currently provide a native secret manager or environment variable injection at runtime (`envKeys: []`), `tgcloud/lib/crypto.js` resolves keys in this priority order:
+   - explicit key provider (`configureEncryptionKeyProvider`) or remote KMS provider (`configureRemoteKmsKeyProvider`)
+   - runtime secret injection (`globalThis.__ORBIT_ENCRYPTION_KEY__`, `process.env.ORBIT_ENCRYPTION_KEY`, `globalThis.ORBIT_ENCRYPTION_KEY`)
+   It **never** hardcodes fallback keys in source code or reads keys from the SQLite database.
+3. Callers check `await getEncryptionStatus()` (`{ active, mode, algorithm }`):
+   - When `active === true`, `services.js` encrypts sensitive fields (period dates/notes, daily log dates/fields, contraception/pregnancy/postpartum dates) with AES-256-GCM (`enc:v1:...`), indexes lookup dates with HMAC-SHA256 blind tokens (`tok:v1:...`), and `migrateUserHealthRecords(userId)` can backfill legacy plaintext rows with roundtrip verification.
+   - When `active === false` (as observed in the unconfigured `app9275228334` probe), `/privacy` explicitly discloses `inactive_no_secret_store` rather than claiming field-level encryption is active.
 
 ---
 

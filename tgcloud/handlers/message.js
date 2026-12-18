@@ -1,4 +1,4 @@
-// tgcloud/handlers/message.js — Thin message handler delegating to command router and UI.
+// tgcloud/handlers/message.js — Message handler supporting persistent menu, FSM prompts, commands, and quick capture.
 
 import { api } from 'sdk';
 import {
@@ -6,35 +6,51 @@ import {
   updateOnboardingStep,
   setUserCyclePrefs,
   setUserMode,
+  grantConsent,
   updateTimezone,
   upsertDailyLog,
   getUserToday,
   getUserPeriods,
   getDailyLog,
+  redeemPartnerShareCode,
   isUpdateProcessed,
   recordProcessedUpdate,
+  markUserInactive,
+  drainPendingRelayCancellations,
+  predictCycleForUser,
+  getFsm,
+  clearFsm,
 } from '../lib/services.js';
 import { resolveCityToTimezone } from '../lib/timezone.js';
-import { MESSAGES, escapeHtml } from '../lib/i18n.js';
-import { formatDisplayDate, parseISODate, formatISODate } from '../lib/cycle.js';
+import {
+  t,
+  escapeHtml,
+  normalizeDigits,
+  formatLocalizedDate,
+} from '../lib/i18n.js';
+import { parseISODate, formatISODate } from '../lib/cycle.js';
 import { renderStep } from '../lib/onboarding.js';
-import { handleCommand } from '../lib/command_router.js';
-import { formatDailyLogCard, formatQuickCaptureCard, formatHomeCard } from '../lib/ui.js';
+import { handleCommand, dispatchMenuAction } from '../lib/command_router.js';
+import { matchMenuKey, cancelPromptKeyboard, partnerCodePromptKeyboard, settingsKeyboard } from '../lib/keyboards.js';
+import { formatDailyLogCard, formatQuickCaptureCard, formatPartnerViewerCard, sendHome, safeSendMessage } from '../lib/ui.js';
 import { parseQuickCapture } from '../lib/nlp.js';
-import { formatSafeErrorLog, formatGenericError } from '../lib/errors.js';
+import { syncSchedule } from '../lib/relay.js';
+import { formatSafeErrorLog, formatGenericError, isBotBlockedError } from '../lib/errors.js';
 
 export default async function (message, ctx) {
   if (!message || !message.chat) return;
 
   const chatId = message.chat.id;
   const tgId = message.from?.id || chatId;
+  let lang = 'fa';
+  let user = null;
 
   try {
     // 1. Privacy check: Only respond in private chats
     if (message.chat.type && message.chat.type !== 'private') {
-      await api.sendMessage({
+      await safeSendMessage({
         chat_id: chatId,
-        text: 'Orbit is a personal cycle tracking bot designed for privacy. It only works in private 1-on-1 chats.',
+        text: t('fa').privateChatOnly,
         parse_mode: 'HTML',
       });
       return;
@@ -46,10 +62,16 @@ export default async function (message, ctx) {
       return;
     }
 
-    const user = await getOrCreateUser(tgId);
+    user = await getOrCreateUser(tgId);
     if (updateId) {
       await recordProcessedUpdate(updateId, user.id);
     }
+
+    // Best-effort non-blocking drain of any pending remote relay cancellations
+    drainPendingRelayCancellations({ maxItems: 3 }).catch(() => {});
+
+    lang = user.lang === 'en' ? 'en' : 'fa';
+    const copy = t(lang);
 
     // 3. Location sharing dropped per privacy rules
     if (message.location) {
@@ -58,9 +80,9 @@ export default async function (message, ctx) {
       } catch {
         // ignore
       }
-      await api.sendMessage({
+      await safeSendMessage({
         chat_id: chatId,
-        text: 'Orbit does not use or store GPS location. You can configure your timezone anytime with /settings.',
+        text: copy.locationDropped,
         parse_mode: 'HTML',
       });
       return;
@@ -74,44 +96,163 @@ export default async function (message, ctx) {
       const handled = await handleCommand(command, user, chatId, text, message);
       if (handled) return;
 
-      // Unrecognized command
-      if (user.consentAt && user.onboardingStep === 'done') {
-        await api.sendMessage({
+      if (user.consentAt && (user.onboardingStep === 'done' || getFsm(user).state)) {
+        await safeSendMessage({
           chat_id: chatId,
-          text: 'Unrecognized command. Send /home for your dashboard or /status for your current cycle state.',
+          text: copy.unrecognized,
           parse_mode: 'HTML',
         });
         return;
       }
     }
 
-    // 5. Note capture: User was prompted to type a note for a daily log
-    if (user.onboardingStep && user.onboardingStep.startsWith('awaiting_note:')) {
-      const logDate = user.onboardingStep.replace('awaiting_note:', '');
-      const updatedLog = await upsertDailyLog(user, logDate, { note: text });
-      await updateOnboardingStep(user, 'done');
+    // 5. Persistent Bottom Reply Keyboard Routing (clears any stale FSM immediately)
+    const menuKey = matchMenuKey(text);
+    if (menuKey) {
+      if (!user.consentAt) {
+        await safeSendMessage({
+          chat_id: chatId,
+          text: copy.needConsent,
+          parse_mode: 'HTML',
+        });
+        return;
+      }
+      const dispatched = await dispatchMenuAction(menuKey, user, chatId);
+      if (dispatched) return;
+    }
 
-      const card = formatDailyLogCard(logDate, updatedLog);
-      await api.sendMessage({
+    // 6. Active runtime FSM capture (daily note, pregnancy due date, postpartum date)
+    const fsm = getFsm(user);
+    if (fsm.state === 'awaiting_note') {
+      const logDate = fsm.data.logDate || getUserToday(user);
+      const updatedLog = await upsertDailyLog(user, logDate, { note: text });
+      await clearFsm(user);
+
+      const card = formatDailyLogCard(logDate, updatedLog, lang);
+      await safeSendMessage({
         chat_id: chatId,
-        text: `✅ <b>Note saved for ${formatDisplayDate(logDate)}:</b>\n<i>"${escapeHtml(text)}"</i>\n\n${card.text}`,
+        text: `✅ <b>${lang === 'fa' ? 'یادداشت ذخیره شد' : 'Note saved'}</b> (${formatLocalizedDate(logDate, lang, true)})\n<i>"${escapeHtml(text)}"</i>\n➖➖➖➖➖➖➖➖➖➖\n${card.text}`,
         parse_mode: 'HTML',
         reply_markup: card.reply_markup,
       });
       return;
     }
 
-    // 6. Onboarding text inputs
+    if (fsm.state === 'awaiting_due_date') {
+      const normalized = normalizeDigits(text);
+      const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? parseISODate(normalized) : null;
+      if (parsedDate) {
+        const iso = formatISODate(parsedDate);
+        await setUserMode(user, 'pregnancy', { pregnancyDueDate: iso });
+        await clearFsm(user);
+        const periodsList = await getUserPeriods(user.id);
+        const todayStr = getUserToday(user);
+        const todayLog = await getDailyLog(user.id, todayStr);
+        await safeSendMessage({
+          chat_id: chatId,
+          text: `🤰 <b>${lang === 'fa' ? 'تاریخ زایمان ثبت شد' : 'Due date set'}</b>\n${formatLocalizedDate(iso, lang, true)}`,
+          parse_mode: 'HTML',
+        });
+        await sendHome(chatId, user, periodsList, todayLog, todayStr);
+      } else {
+        await safeSendMessage({
+          chat_id: chatId,
+          text: copy.dueDateInvalid,
+          parse_mode: 'HTML',
+          reply_markup: cancelPromptKeyboard('prompt:cancel', lang),
+        });
+      }
+      return;
+    }
+
+    if (fsm.state === 'awaiting_postpartum_date') {
+      const normalized = normalizeDigits(text);
+      const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? parseISODate(normalized) : null;
+      if (parsedDate) {
+        const iso = formatISODate(parsedDate);
+        await setUserMode(user, 'postpartum', { postpartumDate: iso });
+        await clearFsm(user);
+        const periodsList = await getUserPeriods(user.id);
+        const todayStr = getUserToday(user);
+        const todayLog = await getDailyLog(user.id, todayStr);
+        await safeSendMessage({
+          chat_id: chatId,
+          text: `🍼 <b>${lang === 'fa' ? 'تاریخ زایمان ثبت شد' : 'Delivery date saved'}</b>\n${formatLocalizedDate(iso, lang, true)}`,
+          parse_mode: 'HTML',
+        });
+        await sendHome(chatId, user, periodsList, todayLog, todayStr);
+      } else {
+        await safeSendMessage({
+          chat_id: chatId,
+          text: copy.postpartumInvalid,
+          parse_mode: 'HTML',
+          reply_markup: cancelPromptKeyboard('prompt:cancel', lang),
+        });
+      }
+      return;
+    }
+
+    if (fsm.state === 'awaiting_cycle_length') {
+      const parsedDays = parseInt(normalizeDigits(text), 10);
+      if (!isNaN(parsedDays) && parsedDays >= 20 && parsedDays <= 60) {
+        const freq = user.periodFrequency === 'irregular' ? 'regular' : user.periodFrequency;
+        await setUserCyclePrefs(user, { typicalCycleLength: parsedDays, periodFrequency: freq });
+        await clearFsm(user);
+        if (user.pushOn) {
+          const periodsList = await getUserPeriods(user.id);
+          await syncSchedule(user, periodsList.length ? predictCycleForUser(periodsList, user) : null).catch(() => {});
+        }
+        await safeSendMessage({
+          chat_id: chatId,
+          text: copy.settingsMenu,
+          parse_mode: 'HTML',
+          reply_markup: settingsKeyboard(user),
+        });
+      } else {
+        await safeSendMessage({
+          chat_id: chatId,
+          text: copy.cycleLengthInvalid,
+          parse_mode: 'HTML',
+          reply_markup: cancelPromptKeyboard('menu:settings', lang),
+        });
+      }
+      return;
+    }
+
+    // 7. Onboarding text inputs
+    if (user.onboardingStep === 'partner_code') {
+      const redeem = await redeemPartnerShareCode(user, text);
+      if (!redeem.ok) {
+        await safeSendMessage({
+          chat_id: chatId,
+          text: redeem.reason === 'self' ? copy.partnerCodeSelf : copy.partnerCodeInvalid,
+          parse_mode: 'HTML',
+          reply_markup: partnerCodePromptKeyboard(lang),
+        });
+        return;
+      }
+      if (!user.consentAt) await grantConsent(user);
+      await updateOnboardingStep(user, 'partner_view');
+      const card = formatPartnerViewerCard(user, redeem.owner, redeem.ownerPeriods, getUserToday(redeem.owner));
+      await safeSendMessage({
+        chat_id: chatId,
+        text: card.text,
+        parse_mode: 'HTML',
+        reply_markup: card.reply_markup,
+      });
+      return;
+    }
+
     if (user.onboardingStep === 'timezone_city_text') {
       const resolved = resolveCityToTimezone(text);
       if (resolved) {
         await updateTimezone(user, resolved);
-        await updateOnboardingStep(user, 'period_date');
-        await renderStep('period_date', user, chatId);
+        await updateOnboardingStep(user, 'clue_reminder');
+        await renderStep('clue_reminder', user, chatId);
       } else {
-        await api.sendMessage({
+        await safeSendMessage({
           chat_id: chatId,
-          text: MESSAGES.onboarding_timezone_invalid_city,
+          text: copy.timezoneInvalidCity,
           parse_mode: 'HTML',
         });
       }
@@ -119,61 +260,36 @@ export default async function (message, ctx) {
     }
 
     if (user.onboardingStep === 'cycle_length_other') {
-      const parsedDays = parseInt(text, 10);
+      const parsedDays = parseInt(normalizeDigits(text), 10);
       if (!isNaN(parsedDays) && parsedDays >= 20 && parsedDays <= 60) {
-        await setUserCyclePrefs(user, { typicalCycleLength: parsedDays });
-        await updateOnboardingStep(user, 'reminders');
-        await renderStep('reminders', user, chatId);
-      } else {
-        await api.sendMessage({
-          chat_id: chatId,
-          text: 'Please type a number between 20 and 60 for your typical cycle length in days.',
-          parse_mode: 'HTML',
-        });
-      }
-      return;
-    }
-
-    if (user.onboardingStep === 'awaiting_due_date') {
-      const parsedDate = parseISODate(text);
-      if (parsedDate) {
-        const iso = formatISODate(parsedDate);
-        await setUserMode(user, 'pregnancy', { pregnancyDueDate: iso });
+        const freq = user.periodFrequency === 'irregular' ? 'regular' : user.periodFrequency;
+        await setUserCyclePrefs(user, { typicalCycleLength: parsedDays, periodFrequency: freq });
         await updateOnboardingStep(user, 'done');
-        const periodsList = await getUserPeriods(user.id);
-        const todayStr = getUserToday(user);
-        const todayLog = await getDailyLog(user.id, todayStr);
-        const card = formatHomeCard(user, periodsList, todayLog, todayStr);
-        await api.sendMessage({
-          chat_id: chatId,
-          text: `🤰 <b>Due date set to ${formatDisplayDate(iso)}!</b>\n\n${card.text}`,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        await renderStep('done', user, chatId);
       } else {
-        await api.sendMessage({
+        await safeSendMessage({
           chat_id: chatId,
-          text: 'Please enter your estimated due date in YYYY-MM-DD format (for example 2027-04-15):',
+          text: copy.cycleLengthInvalid,
           parse_mode: 'HTML',
         });
       }
       return;
     }
 
-    // Mid-onboarding general text: resume current step
-    if (user.onboardingStep && user.onboardingStep !== 'done') {
+    // 8. Mid-onboarding general text: resume current step
+    if (user.onboardingStep && user.onboardingStep !== 'done' && !fsm.state) {
       await renderStep(user.onboardingStep, user, chatId, true);
       return;
     }
 
-    // General text from an onboarded user: check natural language quick capture first
+    // 9. General text from onboarded user: deterministic NLP quick capture or Home Dashboard
     if (user.consentAt) {
       const todayStr = getUserToday(user);
-      const parsed = parseQuickCapture(text, todayStr);
+      const parsed = parseQuickCapture(text, todayStr, lang);
       if (parsed.isMatch) {
         await updateOnboardingStep(user, `quick:${JSON.stringify(parsed)}`);
-        const card = formatQuickCaptureCard(parsed);
-        await api.sendMessage({
+        const card = formatQuickCaptureCard(parsed, lang);
+        await safeSendMessage({
           chat_id: chatId,
           text: card.text,
           parse_mode: 'HTML',
@@ -182,14 +298,20 @@ export default async function (message, ctx) {
         return;
       }
 
-      await handleCommand('/home', user, chatId, '/home', message);
+      const periods = await getUserPeriods(user.id);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      await sendHome(chatId, user, periods, todayLog, todayStr);
     }
   } catch (err) {
     console.error(formatSafeErrorLog('message', err));
+    if (isBotBlockedError(err)) {
+      if (user) await markUserInactive(user);
+      return;
+    }
     try {
-      await api.sendMessage({
+      await safeSendMessage({
         chat_id: chatId,
-        text: formatGenericError(err),
+        text: formatGenericError(err, lang),
         parse_mode: 'HTML',
       });
     } catch {

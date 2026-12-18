@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { parseQuickCapture, extractDate } from '../tgcloud/lib/nlp.js';
+import { predictCycle } from '../tgcloud/lib/cycle.js';
 import {
   TRACKING_MODES,
   CONTRACEPTION_TYPES,
@@ -109,17 +110,16 @@ test('Phase 2b — Mode banners provide tailored guidance and clinical disclaime
   const fakePred = {
     fertileRange: { start: '2026-11-20', end: '2026-11-26' },
   };
-  const conceiveBanner = getModeBanner({ mode: 'conceive' }, fakePred);
+  const conceiveBanner = getModeBanner({ lang: 'en', mode: 'conceive' }, fakePred);
   assert(conceiveBanner.includes('Conceive Mode'));
   assert(conceiveBanner.includes('fertile window'));
 
-  // Avoid mode includes clinical disclaimer
-  const avoidBanner = getModeBanner({ mode: 'avoid' });
-  assert(avoidBanner.includes('Avoid Pregnancy Mode'));
-  assert(avoidBanner.includes('never contraception') || avoidBanner.includes('mathematical estimates'));
+  // Pregnancy-avoidance mode is disabled to avoid contraceptive liability
+  assert.equal(TRACKING_MODES.avoid, undefined);
+  assert.equal(getModeBanner({ lang: 'en', mode: 'avoid' }), null);
 
   // Contraception mode mentions withdrawal bleeds and method
-  const contraBanner = getModeBanner({ mode: 'contraception', contraceptionType: 'combined_pill' });
+  const contraBanner = getModeBanner({ lang: 'en', mode: 'contraception', contraceptionType: 'combined_pill' });
   assert(contraBanner.includes('Contraception Mode'));
   assert(contraBanner.includes('Combined Oral Contraceptive'));
   assert(contraBanner.includes('withdrawal bleed'));
@@ -129,6 +129,7 @@ test('Phase 2b — Home card adapts dynamically to active user mode', () => {
   const userPreg = {
     id: 1,
     tgId: 100,
+    lang: 'en',
     mode: 'pregnancy',
     pregnancyDueDate: '2027-05-08',
     isTeen: false,
@@ -146,6 +147,7 @@ test('Phase 2b — Home card adapts dynamically to active user mode', () => {
   const userContra = {
     id: 2,
     tgId: 200,
+    lang: 'en',
     mode: 'contraception',
     contraceptionType: 'hormonal_iud',
     isTeen: false,
@@ -191,4 +193,18 @@ test('Phase 2b — All Phase 2b keyboards comply with <= 64 byte constraint and 
   }
 
   assert(buttonCount >= 20, `Expected at least 20 buttons inspected, got ${buttonCount}`);
+});
+
+test('Phase 2b — predictCycle honors user lutealPhaseLength and clamps safely', () => {
+  const periods = [{ startDate: '2026-10-01' }, { startDate: '2026-10-29' }];
+  const pred14 = predictCycle(periods, { today: new Date('2026-11-05T00:00:00Z'), lutealPhaseLength: 14 });
+  const pred11 = predictCycle(periods, { today: new Date('2026-11-05T00:00:00Z'), lutealPhaseLength: 11 });
+  assert.notEqual(
+    pred14.ovulationPoint.toISOString().slice(0, 10),
+    pred11.ovulationPoint.toISOString().slice(0, 10),
+  );
+  // Clamping: 25 is clamped to 16 days before next period
+  const predClamped = predictCycle(periods, { today: new Date('2026-11-05T00:00:00Z'), lutealPhaseLength: 25 });
+  const pred16 = predictCycle(periods, { today: new Date('2026-11-05T00:00:00Z'), lutealPhaseLength: 16 });
+  assert.equal(predClamped.ovulationPoint.toISOString(), pred16.ovulationPoint.toISOString());
 });

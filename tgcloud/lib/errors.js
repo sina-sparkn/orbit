@@ -1,6 +1,6 @@
 // tgcloud/lib/errors.js — Domain error classes with machine-readable error codes and safe logging.
 
-import { MESSAGES } from './strings.js';
+import { MESSAGES, t } from './strings.js';
 
 export class DomainError extends Error {
   constructor(code, userMessage) {
@@ -18,9 +18,20 @@ export const ERROR_CODES = {
   RECORD_NOT_FOUND: 'RECORD_NOT_FOUND',
   INVALID_DURATION: 'INVALID_DURATION',
   INVALID_CYCLE_LENGTH: 'INVALID_CYCLE_LENGTH',
+  INVALID_INPUT: 'INVALID_INPUT',
   UNCONSENTED_ACCESS: 'UNCONSENTED_ACCESS',
   NON_PRIVATE_CHAT: 'NON_PRIVATE_CHAT',
 };
+
+/**
+ * Detects Telegram 403 Forbidden (bot blocked / chat deleted by user).
+ */
+export function isBotBlockedError(err) {
+  if (!err) return false;
+  if (err.code === 403) return true;
+  const desc = String(err.description || err.message || '');
+  return /forbidden|bot was blocked|user is deactivated|chat not found/i.test(desc);
+}
 
 /**
  * Generate a short 4-hex reference code derived from error class/name (e.g. "Ref: E-3F9A")
@@ -59,7 +70,6 @@ export function redactErrorMessage(message) {
  * - Infrastructure errors (db, fetch, BotApiError): log handler name + error class + message with
  *   digits, quoted strings, and date-like strings redacted (so column names stay readable).
  * - Never log update payloads, message text, or user records.
- * - Includes reference code (Ref: E-XXXX) matching user-facing message.
  */
 export function formatSafeErrorLog(handlerName, err) {
   const ref = getErrorRef(err);
@@ -75,10 +85,33 @@ export function formatSafeErrorLog(handlerName, err) {
 }
 
 /**
- * Format user-facing generic error message with reference code:
- * "An error occurred while processing your request. Please try again in a moment. (Ref: E-3F9A)"
+ * Format user-facing domain error message in English or Persian.
  */
-export function formatGenericError(errOrRef) {
+export function getLocalizedDomainError(
+  err,
+  lang = 'fa',
+  fallbackEn = 'Could not complete that action.',
+  fallbackFa = 'امکان انجام این درخواست وجود نداشت.',
+) {
+  if (lang !== 'fa') {
+    return err?.userMessage || fallbackEn;
+  }
+  const faMap = {
+    FUTURE_DATE: 'تاریخ انتخاب‌شده نمی‌تواند در آینده باشد.',
+    DUPLICATE_ENTRY: 'پریودی با این تاریخ شروع قبلاً ثبت شده است.',
+    OVERLAPPING_ENTRY: 'بازه انتخاب‌شده با یکی از پریودهای ثبت‌شده هم‌پوشانی دارد.',
+    RECORD_NOT_FOUND: 'مورد درخواستی پیدا نشد.',
+    INVALID_DURATION: 'تاریخ پایان نمی‌تواند زودتر از تاریخ شروع باشد.',
+    INVALID_CYCLE_LENGTH: 'طول چرخه باید عددی بین ۲۰ تا ۶۰ روز باشد.',
+    INVALID_INPUT: 'ورودی ارسال‌شده معتبر نیست. لطفاً دوباره بررسی کنید.',
+    UNCONSENTED_ACCESS: 'برای ذخیره داده‌ها ابتدا باید با /start شروع کنید.',
+    NON_PRIVATE_CHAT: 'Orbit فقط در گفتگوی خصوصی کار می‌کند.',
+  };
+  return (err?.code && faMap[err.code]) || fallbackFa;
+}
+
+export function formatGenericError(errOrRef, lang = 'fa') {
   const ref = typeof errOrRef === 'string' ? errOrRef : getErrorRef(errOrRef);
-  return `${MESSAGES.error_generic} (Ref: ${ref})`;
+  const base = lang === 'en' ? MESSAGES.error_generic : t('fa').errorGeneric;
+  return `${base} (Ref: ${ref})`;
 }

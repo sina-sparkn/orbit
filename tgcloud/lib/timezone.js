@@ -27,6 +27,33 @@ export const COMMON_CITIES = [
   ['Auckland', 'Pacific/Auckland'],
 ];
 
+export const COMMON_CITIES_FA = [
+  ['تهران', 'Asia/Tehran'],
+  ['دبی', 'Asia/Dubai'],
+  ['استانبول', 'Europe/Istanbul'],
+  ['لندن', 'Europe/London'],
+  ['برلین', 'Europe/Berlin'],
+  ['پاریس', 'Europe/Paris'],
+  ['مادرید', 'Europe/Madrid'],
+  ['رم', 'Europe/Rome'],
+  ['آمستردام', 'Europe/Amsterdam'],
+  ['تورنتو', 'America/Toronto'],
+  ['نیویورک', 'America/New_York'],
+  ['شیکاگو', 'America/Chicago'],
+  ['لس آنجلس', 'America/Los_Angeles'],
+  ['توکیو', 'Asia/Tokyo'],
+  ['سئول', 'Asia/Seoul'],
+  ['سیدنی', 'Australia/Sydney'],
+  ['سنگاپور', 'Asia/Singapore'],
+  ['دهلی', 'Asia/Kolkata'],
+  ['قاهره', 'Africa/Cairo'],
+  ['اوکلند', 'Pacific/Auckland'],
+];
+
+export function getCommonCities(lang = 'fa') {
+  return lang === 'fa' ? COMMON_CITIES_FA : COMMON_CITIES;
+}
+
 /**
  * 300+ Cities, Countries, States, and Aliases mapped to valid IANA timezones.
  * All keys are lower-case, trimmed, and accent-normalized.
@@ -493,6 +520,50 @@ export const CITY_LOOKUP = {
   // Standard UTC & GMT
   'utc': 'UTC',
   'gmt': 'UTC',
+
+  // Persian city & country aliases
+  'تهران': 'Asia/Tehran',
+  'ایران': 'Asia/Tehran',
+  'مشهد': 'Asia/Tehran',
+  'اصفهان': 'Asia/Tehran',
+  'شیراز': 'Asia/Tehran',
+  'تبریز': 'Asia/Tehran',
+  'کرج': 'Asia/Tehran',
+  'اهواز': 'Asia/Tehran',
+  'قم': 'Asia/Tehran',
+  'رشت': 'Asia/Tehran',
+  'دبی': 'Asia/Dubai',
+  'دوبی': 'Asia/Dubai',
+  'امارات': 'Asia/Dubai',
+  'استانبول': 'Europe/Istanbul',
+  'ترکیه': 'Europe/Istanbul',
+  'آنکارا': 'Europe/Istanbul',
+  'لندن': 'Europe/London',
+  'انگلیس': 'Europe/London',
+  'بریتانیا': 'Europe/London',
+  'برلین': 'Europe/Berlin',
+  'آلمان': 'Europe/Berlin',
+  'مونیخ': 'Europe/Berlin',
+  'پاریس': 'Europe/Paris',
+  'فرانسه': 'Europe/Paris',
+  'مادرید': 'Europe/Madrid',
+  'رم': 'Europe/Rome',
+  'آمستردام': 'Europe/Amsterdam',
+  'تورنتو': 'America/Toronto',
+  'کانادا': 'America/Toronto',
+  'ونکوور': 'America/Vancouver',
+  'نیویورک': 'America/New_York',
+  'لس آنجلس': 'America/Los_Angeles',
+  'شیکاگو': 'America/Chicago',
+  'آمریکا': 'America/New_York',
+  'توکیو': 'Asia/Tokyo',
+  'سئول': 'Asia/Seoul',
+  'سیدنی': 'Australia/Sydney',
+  'ملبورن': 'Australia/Melbourne',
+  'استرالیا': 'Australia/Sydney',
+  'کابل': 'Asia/Kabul',
+  'بغداد': 'Asia/Baghdad',
+  'مسکو': 'Europe/Moscow',
 };
 
 /**

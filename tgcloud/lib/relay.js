@@ -8,6 +8,10 @@ import { users } from '../schema.js';
 import { RELAY_CONFIG } from './relay_config.js';
 import { buildSchedule } from './reminders.js';
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /**
  * Computes HMAC-SHA256 hex signature using Web Crypto API.
  */
@@ -19,7 +23,7 @@ export async function signHmac(payload, secret) {
     enc.encode(secret),
     { name: 'HMAC', hash: 'SHA-256' },
     false,
-    ['sign']
+    ['sign'],
   );
   const signatureBytes = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
   return Array.from(new Uint8Array(signatureBytes))
@@ -31,24 +35,18 @@ export async function signHmac(payload, secret) {
  * Synchronizes the user's notification schedule with the Cloudflare Worker relay.
  * Privacy invariant: Only chatId, tz, lang, discreet flag, kinds, and timestamps are sent.
  * No flow, symptom, mood, or note text is ever transmitted.
- *
- * @param {Object} user - User record from DB
- * @param {Object} [prediction] - Output of predictCycle()
- * @param {Date} [now=new Date()] - Reference time
- * @returns {Promise<{ ok: boolean, error?: string, skipped?: boolean }>}
  */
 export async function syncSchedule(user, prediction = null, now = new Date(), options = {}) {
   if (!user) return { ok: false, error: 'User is required' };
 
-  // If push is disabled or no consent, ensure relay is cleared
-  if (!user.pushOn || !user.pushConsentAt) {
+  // If push is disabled, inactive, or lacks push consent, ensure relay is cleared
+  if (!user.pushOn || !user.pushConsentAt || user.isActive === false) {
     return cancelSchedule(user.tgId);
   }
 
   const items = buildSchedule(user, prediction, now, options);
 
   if (!RELAY_CONFIG.url || !RELAY_CONFIG.secret) {
-    // Relay not configured yet in this environment
     if (user.id) {
       await db.update(users).set({ relayDirty: true }).where(eq(users.id, user.id)).run();
     }
@@ -58,7 +56,7 @@ export async function syncSchedule(user, prediction = null, now = new Date(), op
   const bodyObj = {
     chatId: user.tgId,
     tz: user.timezone || user.tz || 'UTC',
-    lang: user.language || 'en',
+    lang: user.lang === 'en' ? 'en' : 'fa',
     discreet: Boolean(user.discreet),
     items,
   };
@@ -83,12 +81,12 @@ export async function syncSchedule(user, prediction = null, now = new Date(), op
         await db.update(users).set({ relayDirty: false }).where(eq(users.id, user.id)).run();
       }
       return { ok: true, count: items.length };
-    } else {
-      if (user.id) {
-        await db.update(users).set({ relayDirty: true }).where(eq(users.id, user.id)).run();
-      }
-      return { ok: false, error: `relay_http_${res.status}` };
     }
+
+    if (user.id) {
+      await db.update(users).set({ relayDirty: true }).where(eq(users.id, user.id)).run();
+    }
+    return { ok: false, error: `relay_http_${res.status}` };
   } catch {
     if (user.id) {
       await db.update(users).set({ relayDirty: true }).where(eq(users.id, user.id)).run();
@@ -98,35 +96,51 @@ export async function syncSchedule(user, prediction = null, now = new Date(), op
 }
 
 /**
- * Cancels all notifications for a chat ID on the Cloudflare Worker relay.
- *
- * @param {number|string} chatId - Telegram chat/user ID
- * @returns {Promise<{ ok: boolean, error?: string, skipped?: boolean }>}
+ * Cancels all notifications for a chat ID on the Cloudflare Worker relay with bounded retries.
  */
-export async function cancelSchedule(chatId) {
-  if (!chatId) return { ok: false, error: 'Chat ID required' };
+export async function cancelSchedule(chatId, options = {}) {
+  if (!chatId) return { ok: false, error: 'Chat ID required', attempts: 0 };
   if (!RELAY_CONFIG.url || !RELAY_CONFIG.secret) {
-    return { ok: true, skipped: true };
+    return { ok: true, skipped: true, attempts: 0 };
   }
 
-  const bodyObj = { chatId };
-  const bodyStr = JSON.stringify(bodyObj);
-  const ts = Math.floor(Date.now() / 1000).toString();
-  const sig = await signHmac(`${ts}.${bodyStr}`, RELAY_CONFIG.secret);
+  const maxAttempts = Math.max(1, Math.min(5, options.retries ?? 3));
+  const baseDelayMs = options.baseDelayMs ?? 100;
+  const bodyStr = JSON.stringify({ chatId });
 
-  try {
-    const res = await fetch(`${RELAY_CONFIG.url}/v1/cancel`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Orbit-Ts': ts,
-        'X-Orbit-Sig': sig,
-      },
-      body: bodyStr,
-    });
+  let lastError = 'cancel_network_error';
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const ts = Math.floor(Date.now() / 1000).toString();
+    const sig = await signHmac(`${ts}.${bodyStr}`, RELAY_CONFIG.secret);
 
-    return { ok: res.ok };
-  } catch {
-    return { ok: false, error: 'cancel_network_error' };
+    try {
+      const res = await fetch(`${RELAY_CONFIG.url}/v1/cancel`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Orbit-Ts': ts,
+          'X-Orbit-Sig': sig,
+        },
+        body: bodyStr,
+      });
+
+      if (res.ok || res.status === 404) {
+        return { ok: true, attempts: attempt };
+      }
+
+      lastError = `cancel_http_${res.status}`;
+      // Non-retryable 4xx (except 429 rate limit)
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+        return { ok: false, error: lastError, attempts: attempt };
+      }
+    } catch {
+      lastError = 'cancel_network_error';
+    }
+
+    if (attempt < maxAttempts && baseDelayMs > 0) {
+      await sleep(baseDelayMs * attempt);
+    }
   }
+
+  return { ok: false, error: lastError, attempts: maxAttempts };
 }

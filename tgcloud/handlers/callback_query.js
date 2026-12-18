@@ -1,6 +1,6 @@
-// tgcloud/handlers/callback_query.js — Handles all inline button interactions.
+// tgcloud/handlers/callback_query.js — Bilingual (en/fa) callback router with in-place editing & toasts.
 
-import { api } from 'sdk';
+import { api, InputFile } from 'sdk';
 import { db, eq } from 'sdk/db';
 import { users } from '../schema.js';
 import {
@@ -14,64 +14,109 @@ import {
   getPeriodById,
   updatePeriod,
   addHistoricalPeriod,
-  getUserActivePeriod,
   getDailyLog,
   upsertDailyLog,
   deleteUserData,
+  exportUserData,
   updateOnboardingStep,
   setUserCyclePrefs,
   setUserMode,
   getUserPeriods,
+  getUserDailyLogs,
+  getOwnedPartnerShare,
+  createOrRotatePartnerShare,
+  revokePartnerShare,
+  getPartnerViewedCycle,
+  unlinkPartnerView,
   isUpdateProcessed,
   recordProcessedUpdate,
+  markUserInactive,
+  drainPendingRelayCancellations,
+  setFsm,
+  clearFsm,
+  getFsm,
+  predictCycleForUser,
 } from '../lib/services.js';
+import { getEncryptionStatus } from '../lib/crypto.js';
 import {
   settingsKeyboard,
   flowKeyboard,
   symptomsKeyboard,
   moodKeyboard,
-  dailyLogMenuKeyboard,
+  pmsKeyboard,
+  energyKeyboard,
+  skinKeyboard,
+  sexActivityKeyboard,
+  partnerCodePromptKeyboard,
   calendarKeyboard,
-  allSetKeyboard,
+  cycleLengthKeyboard,
   citySelectionKeyboard,
-  timeSelectionKeyboard,
   confirmationKeyboard,
   recentDatesKeyboard,
   quickDateKeyboard,
+  cancelPromptKeyboard,
+  homeBackRow,
+  inlineBtn,
+  backBtn,
+  feelKeyboard,
 } from '../lib/keyboards.js';
 import {
-  formatHomeCard,
+  safeEditOrSend,
+  safeShowScreen,
+  safeEditReplyMarkup,
+  safeSendMessage,
+  safeDelete,
+  sendHome,
+  sendMenuBar,
+  sendCycleStatusScreen,
   formatDailyLogCard,
   formatHistoryCard,
   formatPeriodDetailCard,
   formatPeriodDeleteConfirmCard,
-  formatStatusCard,
+  formatStatusView,
+  formatStatsCard,
+  formatFeelPickerCard,
+  formatFeelConfirmationCard,
+  formatForecastCard,
+  formatPhaseInfoCard,
+  formatGuideCard,
+  formatPrivacyHubCard,
   formatModesCard,
   formatContraceptionSelectCard,
   formatPregnancySetupCard,
+  formatPostpartumSetupCard,
   formatPushConsentCard,
+  formatPartnerShareManageCard,
+  formatPartnerViewerCard,
   painKeyboard,
   mucusKeyboard,
   wizardDurationKeyboard,
-  homeKeyboard,
 } from '../lib/ui.js';
-import { renderStep, renderAllSetCard } from '../lib/onboarding.js';
-import { MESSAGES, DISCLAIMER_SHORT, escapeHtml } from '../lib/strings.js';
+import { renderStep } from '../lib/onboarding.js';
 import {
-  formatDisplayDate,
-  parseISODate,
-  addDays,
-  formatISODate,
-  formatDateRange,
-  predictCycle,
-  getCycleDay,
-  getCyclePhase,
-} from '../lib/cycle.js';
+  t,
+  escapeHtml,
+  formatLocalizedDate,
+  formatFlowLabel,
+  formatMoodLabel,
+  formatSymptomLabel,
+  formatEnergyLabel,
+  formatSkinLabel,
+  formatSexLabel,
+  toPersianDigits,
+  mergeFeelMaskIntoSymptoms,
+} from '../lib/i18n.js';
+import { parseISODate, addDays, formatISODate } from '../lib/cycle.js';
 import { getTimezoneForHour } from '../lib/timezone.js';
-import { getCatchUpBanners } from '../lib/reminders.js';
 import { syncSchedule, cancelSchedule } from '../lib/relay.js';
-import { formatSafeErrorLog, formatGenericError } from '../lib/errors.js';
+import { formatSafeErrorLog, formatGenericError, getLocalizedDomainError, isBotBlockedError } from '../lib/errors.js';
 import { canRouteCallback } from '../lib/callback_router.js';
+import { TRACKING_MODES, isHormonalContraceptionMethod } from '../lib/modes.js';
+import { SECTION_DIVIDER } from '../lib/message_format.js';
+
+async function answerCb(id, text = undefined, showAlert = false) {
+  await api.answerCallbackQuery({ callback_query_id: id, text, show_alert: showAlert });
+}
 
 export default async function (callbackQuery, ctx) {
   if (!callbackQuery || !callbackQuery.message) return;
@@ -80,89 +125,159 @@ export default async function (callbackQuery, ctx) {
   const chatId = callbackQuery.message.chat.id;
   const messageId = callbackQuery.message.message_id;
   const tgId = callbackQuery.from?.id || chatId;
+  let lang = 'fa';
+  let user = null;
 
-  // Top-level error handling wrapper
   try {
-    // Only operate in private chats
+    // 1. Only operate in private chats
     if (callbackQuery.message.chat.type && callbackQuery.message.chat.type !== 'private') {
-      await api.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: 'Orbit only works in private 1-on-1 chats.',
-      });
+      await answerCb(callbackQuery.id, '🔒 اوربیت فقط در گفتگوی خصوصی یک‌به‌یک کار می‌کند.');
       return;
     }
 
     if (!canRouteCallback(data)) {
-      await api.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: 'This button action is no longer active.',
-      });
+      await answerCb(callbackQuery.id, '⚠️ این دکمه دیگر فعال نیست.');
       return;
     }
 
     const updateId = ctx?.update?.update_id;
     if (updateId && (await isUpdateProcessed(updateId))) {
-      await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
+      await answerCb(callbackQuery.id);
       return;
     }
 
-    await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
-    const user = await getOrCreateUser(tgId);
+    user = await getOrCreateUser(tgId);
     if (updateId) {
       await recordProcessedUpdate(updateId, user.id);
     }
 
-    // ----------------------------------------------------
-    // 1. Data Deletion Confirmation Handlers (Item 1)
-    // ----------------------------------------------------
-    if (data === 'deldata_yes') {
-      await deleteUserData(user);
-      await api.editMessageText({
+    // Best-effort non-blocking drain of any pending remote relay cancellations
+    drainPendingRelayCancellations({ maxItems: 3 }).catch(() => {});
+
+    lang = user.lang === 'en' ? 'en' : 'fa';
+    const isFa = lang === 'fa';
+    const copy = t(lang);
+    const showScreen = (text, replyMarkup = undefined) =>
+      safeShowScreen(chatId, callbackQuery.message, text, replyMarkup);
+
+    // Enforce explicit consent before any health data read, write, export, or mode mutation
+    const isPreConsentAllowed =
+      data.startsWith('ob:') ||
+      data === 'deldata_yes' ||
+      data === 'deldata_no' ||
+      data === 'menu:delete_data' ||
+      data === 'menu:privacy' ||
+      data === 'menu:help' ||
+      data.startsWith('help:') ||
+      data === 'menu:home' ||
+      data === 'home:back' ||
+      data === 'prompt:cancel';
+
+    if (!user.consentAt && !isPreConsentAllowed) {
+      await answerCb(callbackQuery.id, isFa ? '⚠️ ابتدا با /start شروع کنید' : '⚠️ Please start with /start first', true);
+      await safeSendMessage({
         chat_id: chatId,
-        message_id: messageId,
-        text: MESSAGES.delete_done,
+        text: copy.needConsent,
         parse_mode: 'HTML',
       });
       return;
     }
 
+    // ----------------------------------------------------
+    // 1. Data Deletion Confirmation & Export
+    // ----------------------------------------------------
+    if (data === 'deldata_yes') {
+      const delRes = await deleteUserData(user);
+      await answerCb(callbackQuery.id, isFa ? '🗑 داده‌ها حذف شدند' : '🗑 Data deleted');
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        delRes.completelyDeleted ? copy.deleteDone : copy.deleteDonePartialRelay,
+      );
+      return;
+    }
+
     if (data === 'deldata_no') {
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: MESSAGES.delete_cancelled,
-        parse_mode: 'HTML',
+      await answerCb(callbackQuery.id, isFa ? '❌ لغو شد' : '❌ Cancelled');
+      await safeEditOrSend(chatId, messageId, copy.deleteCancelled, {
+        inline_keyboard: [homeBackRow(lang)],
       });
       return;
     }
 
     if (data === 'menu:delete_data') {
-      await api.sendMessage({
+      await answerCb(callbackQuery.id);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.deleteConfirm,
+        confirmationKeyboard('deldata', lang),
+      );
+      return;
+    }
+
+    if (data === 'menu:export') {
+      await answerCb(callbackQuery.id, isFa ? '📁 در حال آماده‌سازی فایل...' : '📁 Preparing export...');
+      const exported = await exportUserData(user);
+      const jsonStr = JSON.stringify(exported, null, 2);
+      const bytes = new TextEncoder().encode(jsonStr);
+      await api.sendDocument({
         chat_id: chatId,
-        text: MESSAGES.delete_confirm,
-        parse_mode: 'HTML',
-        reply_markup: confirmationKeyboard('deldata'),
+        document: new InputFile(bytes, `orbit_export_${user.tgId}.json`, { type: 'application/json' }),
+        caption: isFa
+          ? '📁 فایل خروجی کامل داده‌های شما آماده است.'
+          : '📁 Here is your complete personal health data export in JSON format.',
       });
       return;
     }
 
     // ----------------------------------------------------
-    // 2. Settings Toggles (Item 2)
+    // 2. Settings Toggles & Language
     // ----------------------------------------------------
     if (data === 'set_tz') {
-      await api.sendMessage({
-        chat_id: chatId,
-        text: MESSAGES.onboarding_timezone_select_city,
-        parse_mode: 'HTML',
-        reply_markup: citySelectionKeyboard(),
-      });
+      await answerCb(callbackQuery.id);
+      await showScreen(copy.timezoneSelectCity, citySelectionKeyboard(lang));
+      return;
+    }
+
+    if (data === 'set:clen') {
+      await answerCb(callbackQuery.id);
+      await showScreen(copy.cycleLengthPrompt, cycleLengthKeyboard(lang, { backCallback: 'menu:settings' }));
+      return;
+    }
+
+    if (data === 'set:lang') {
+      const nextLang = lang === 'fa' ? 'en' : 'fa';
+      await setUserCyclePrefs(user, { lang: nextLang });
+      if (user.pushOn) {
+        const periodsList = await getUserPeriods(user.id);
+        await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
+      }
+      await answerCb(
+        callbackQuery.id,
+        nextLang === 'fa' ? 'زبان به فارسی تغییر یافت ✅' : 'Language set to English ✅',
+      );
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        t(nextLang).settingsMenu,
+        settingsKeyboard(user),
+      );
+      const periodsList = await getUserPeriods(user.id);
+      await sendMenuBar(chatId, user, periodsList);
       return;
     }
 
     if (data === 'toggle_reminders') {
       const nextVal = !user.remindersOn;
       await setUserCyclePrefs(user, { remindersOn: nextVal });
-      await api.editMessageReplyMarkup({
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? 'هشدار داخل ربات فعال شد 🔔' : 'هشدار داخل ربات خاموش شد 🔕')
+          : (nextVal ? 'Heads-up enabled 🔔' : 'Heads-up paused 🔕'),
+      );
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
         reply_markup: settingsKeyboard(user),
@@ -173,7 +288,13 @@ export default async function (callbackQuery, ctx) {
     if (data === 'toggle_fertile') {
       const nextVal = !user.fertileMsgsOn;
       await setUserCyclePrefs(user, { fertileMsgsOn: nextVal });
-      await api.editMessageReplyMarkup({
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? 'هشدار باروری فعال شد 🌸' : '⚪ هشدار باروری غیرفعال شد')
+          : (nextVal ? 'Fertile alerts enabled 🌸' : '⚪ Fertile alerts disabled'),
+      );
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
         reply_markup: settingsKeyboard(user),
@@ -184,7 +305,13 @@ export default async function (callbackQuery, ctx) {
     if (data === 'toggle_teen') {
       const nextVal = !user.isTeen;
       await setUserCyclePrefs(user, { isTeen: nextVal });
-      await api.editMessageReplyMarkup({
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? '👧 ریتم نوجوانی (۲۱–۴۵ روز)' : '👩 ریتم بزرگسال (۲۴–۳۸ روز)')
+          : (nextVal ? '👧 Teen rhythm (21–45d)' : '👩 Adult rhythm (24–38d)'),
+      );
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
         reply_markup: settingsKeyboard(user),
@@ -194,11 +321,23 @@ export default async function (callbackQuery, ctx) {
 
     if (data === 'toggle_pregnancy') {
       const nextVal = !user.isPregnant;
+      const nextMode = nextVal ? 'pregnancy' : (user.mode === 'pregnancy' ? 'tracking' : user.mode);
       await setUserCyclePrefs(user, {
         isPregnant: nextVal,
         predictionsPaused: nextVal,
+        mode: nextMode,
       });
-      await api.editMessageReplyMarkup({
+      if (user.pushOn) {
+        const periodsList = await getUserPeriods(user.id);
+        await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
+      }
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? 'حالت بارداری فعال شد 🤰' : '🌸 حالت بارداری غیرفعال شد')
+          : (nextVal ? 'Pregnancy mode active 🤰' : '🌸 Pregnancy mode off'),
+      );
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
         reply_markup: settingsKeyboard(user),
@@ -207,17 +346,13 @@ export default async function (callbackQuery, ctx) {
     }
 
     // ----------------------------------------------------
-    // Phase 3: Proactive Scheduled Reminders & Actions (rm:*)
+    // 3. Proactive Scheduled Reminders & Actions (rm:*)
     // ----------------------------------------------------
     if (data === 'rm:toggle_push') {
       if (!user.pushConsentAt) {
-        const card = formatPushConsentCard();
-        await api.sendMessage({
-          chat_id: chatId,
-          text: card.text,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        await answerCb(callbackQuery.id);
+        const card = formatPushConsentCard(lang);
+        await showScreen(card.text, card.reply_markup);
         return;
       }
       const nextVal = !user.pushOn;
@@ -225,12 +360,18 @@ export default async function (callbackQuery, ctx) {
       user.pushOn = nextVal;
       if (nextVal) {
         const periodsList = await getUserPeriods(user.id);
-        const prediction = predictCycle(periodsList, user);
+        const prediction = predictCycleForUser(periodsList, user);
         await syncSchedule(user, prediction);
       } else {
         await cancelSchedule(user.tgId);
       }
-      await api.editMessageReplyMarkup({
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? 'اعلان خودکار روشن شد 🔔' : 'اعلان خودکار خاموش شد 🔕')
+          : (nextVal ? 'Proactive Push ON 🔔' : 'Proactive Push OFF 🔕'),
+      );
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
         reply_markup: settingsKeyboard(user),
@@ -244,10 +385,16 @@ export default async function (callbackQuery, ctx) {
       user.discreet = nextVal;
       if (user.pushOn) {
         const periodsList = await getUserPeriods(user.id);
-        const prediction = predictCycle(periodsList, user);
+        const prediction = predictCycleForUser(periodsList, user);
         await syncSchedule(user, prediction);
       }
-      await api.editMessageReplyMarkup({
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? 'حالت محرمانه 🔒' : 'حالت با جزئیات 🔓')
+          : (nextVal ? 'Discreet mode 🔒' : 'Detailed mode 🔓'),
+      );
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
         reply_markup: settingsKeyboard(user),
@@ -271,38 +418,44 @@ export default async function (callbackQuery, ctx) {
       user.pushConsentVersion = '1.0';
 
       const periodsList = await getUserPeriods(user.id);
-      const prediction = predictCycle(periodsList, user);
+      const prediction = predictCycleForUser(periodsList, user);
       await syncSchedule(user, prediction);
 
-      await api.sendMessage({
-        chat_id: chatId,
-        text: '✅ <b>Proactive reminders enabled.</b> Orbit will send gentle notifications at your scheduled time. You can adjust timing or switch to Discreet mode in Settings.',
-        parse_mode: 'HTML',
-        reply_markup: settingsKeyboard(user),
-      });
+      await answerCb(callbackQuery.id, isFa ? 'اعلان خودکار فعال شد ✅' : 'Proactive reminders enabled ✅');
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? '✅ <b>اعلان‌های خودکار فعال شدند</b>\nOrbit در زمان انتخابی پیام ملایمی ارسال می‌کند.\nاز دکمه‌های زیر می‌توانید حالت محرمانه را تنظیم کنید.'
+          : '✅ <b>Proactive reminders enabled</b>\nOrbit will send gentle notifications at your scheduled time.\nYou can adjust Discreet mode below.',
+        settingsKeyboard(user),
+      );
       return;
     }
 
     if (data === 'rm:decline_push') {
-      await api.sendMessage({
-        chat_id: chatId,
-        text: 'Proactive reminders remain disabled. You can check your cycle anytime with /start or /status.',
-        reply_markup: settingsKeyboard(user),
-      });
+      await answerCb(callbackQuery.id);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? '🔕 <b>اعلان‌های خودکار غیرفعال باقی ماندند</b>\nهر زمان خواستید از تنظیمات فعال کنید.'
+          : '🔕 <b>Proactive reminders remain disabled</b>\nYou can enable them in Settings anytime.',
+        settingsKeyboard(user),
+      );
       return;
     }
 
     if (data === 'rm:open') {
+      await answerCb(callbackQuery.id);
       const today = getUserToday(user);
       const periodsList = await getUserPeriods(user.id);
       const dailyLog = await getDailyLog(user.id, today);
-      const homeCard = formatHomeCard(user, periodsList, dailyLog, today);
-      await api.sendMessage({
-        chat_id: chatId,
-        text: homeCard.text,
-        parse_mode: 'HTML',
-        reply_markup: homeCard.reply_markup,
-      });
+      if (user.pushOn) {
+        const prediction = predictCycleForUser(periodsList, user);
+        await syncSchedule(user, prediction).catch(() => {});
+      }
+      await sendHome(chatId, user, periodsList, dailyLog, today, { sourceMessage: callbackQuery.message });
       return;
     }
 
@@ -313,28 +466,33 @@ export default async function (callbackQuery, ctx) {
       } catch {
         // Period might already be active or logged
       }
+      await answerCb(callbackQuery.id, isFa ? '🩸 شروع پریود ثبت شد ✅' : '🩸 Period start recorded ✅');
       const periodsList = await getUserPeriods(user.id);
       const dailyLog = await getDailyLog(user.id, today);
-      const homeCard = formatHomeCard(user, periodsList, dailyLog, today);
-      await api.sendMessage({
-        chat_id: chatId,
-        text: `🩸 <b>Period start recorded for today (${today}).</b>\n\n` + homeCard.text,
-        parse_mode: 'HTML',
-        reply_markup: homeCard.reply_markup,
-      });
+      const prefix = isFa
+        ? `🩸 <b>شروع پریود برای امروز (${formatLocalizedDate(today, 'fa', true)}) ثبت شد.</b>`
+        : `🩸 <b>Period start recorded for today (${formatLocalizedDate(today, 'en', true)}).</b>`;
+      await sendHome(chatId, user, periodsList, dailyLog, today, { prefix, sourceMessage: callbackQuery.message });
       return;
     }
 
     if (data === 'rm:snooze_1h') {
-      const snoozeKind =
-        user.mode === 'contraception' && user.contraceptionType === 'pill' ? 'pill' : 'daily_log';
+      const isPill =
+        user.mode === 'contraception' &&
+        (user.contraceptionType === 'pill' || String(user.contraceptionType || '').includes('pill'));
+      const snoozeKind = isPill ? 'pill' : 'daily_log';
       const periodsList = await getUserPeriods(user.id);
-      const prediction = predictCycle(periodsList, user);
+      const prediction = predictCycleForUser(periodsList, user);
       await syncSchedule(user, prediction, new Date(), { snoozeKind });
-      await api.sendMessage({
-        chat_id: chatId,
-        text: '⏰ Snoozed for 1 hour. Orbit will send a reminder then.',
-      });
+      await answerCb(callbackQuery.id, isFa ? '⏰ ۱ ساعت به تعویق افتاد' : '⏰ Snoozed 1 hour');
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? '⏰ <b>یادآور به مدت ۱ ساعت به تعویق افتاد</b>\nحدود یک ساعت دیگر پیام ملایمی دریافت می‌کنید.'
+          : '⏰ <b>Snoozed for 1 hour</b>\nOrbit will send a gentle reminder then.',
+        { inline_keyboard: [homeBackRow(lang)] },
+      );
       return;
     }
 
@@ -342,26 +500,31 @@ export default async function (callbackQuery, ctx) {
       await db.update(users).set({ pushOn: false }).where(eq(users.id, user.id)).run();
       user.pushOn = false;
       await cancelSchedule(user.tgId);
-      await api.sendMessage({
-        chat_id: chatId,
-        text: '🔕 Proactive reminders paused. You can turn them back on in Settings anytime.',
-        reply_markup: settingsKeyboard(user),
-      });
+      await answerCb(callbackQuery.id, isFa ? '🔕 اعلان‌ها متوقف شدند' : '🔕 Push reminders paused');
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? '🔕 <b>اعلان‌های خودکار متوقف شدند</b>\nهر زمان خواستید از تنظیمات دوباره روشن کنید.'
+          : '🔕 <b>Proactive reminders paused</b>\nYou can turn them back on in Settings anytime.',
+        settingsKeyboard(user),
+      );
       return;
     }
 
     // ----------------------------------------------------
-    // 3. Daily Logging Callbacks (Item 3)
+    // 4. Daily Logging Callbacks
     // ----------------------------------------------------
     if (data.startsWith('log_flow:')) {
+      await answerCb(callbackQuery.id);
       const logDate = data.slice(9);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `🩸 <b>Log Flow Intensity</b> (${formatDisplayDate(logDate)})`,
-        parse_mode: 'HTML',
-        reply_markup: flowKeyboard(logDate),
-      });
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? `🩸 <b>ثبت شدت خونریزی</b> (${dStr})` : `🩸 <b>Log Flow Intensity</b> (${dStr})`,
+        flowKeyboard(logDate, lang),
+      );
       return;
     }
 
@@ -371,29 +534,31 @@ export default async function (callbackQuery, ctx) {
       const flowVal = parts[1];
       await upsertDailyLog(user, logDate, { flow: flowVal === 'none' ? null : flowVal });
       const currentLog = await getDailyLog(user.id, logDate);
-
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: formatDailyLogCard(logDate, currentLog),
-        parse_mode: 'HTML',
-        reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
-      });
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(
+        callbackQuery.id,
+        flowVal === 'none'
+          ? (isFa ? '🩸 خونریزی پاک شد' : '🩸 Flow cleared')
+          : `${isFa ? 'خونریزی' : 'Flow'}: ${formatFlowLabel(flowVal, lang)} ✅`,
+      );
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
     if (data.startsWith('log_symptoms:')) {
+      await answerCb(callbackQuery.id);
       const logDate = data.slice(13);
       const currentLog = await getDailyLog(user.id, logDate);
       const active = Array.isArray(currentLog?.symptoms) ? currentLog.symptoms : [];
-
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `✨ <b>Log Symptoms</b> (${formatDisplayDate(logDate)})\nTap to toggle symptoms on or off:`,
-        parse_mode: 'HTML',
-        reply_markup: symptomsKeyboard(logDate, active),
-      });
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? `✨ <b>ثبت علائم</b> (${dStr})\nبرای انتخاب یا حذف روی هر علامت بزنید:`
+          : `✨ <b>Log Symptoms</b> (${dStr})\nTap any symptom to toggle on or off:`,
+        symptomsKeyboard(logDate, active, lang),
+      );
       return;
     }
 
@@ -404,33 +569,40 @@ export default async function (callbackQuery, ctx) {
 
       const currentLog = await getDailyLog(user.id, logDate);
       let active = Array.isArray(currentLog?.symptoms) ? [...currentLog.symptoms] : [];
+      let added = false;
 
       if (active.includes(symptomName)) {
         active = active.filter((s) => s !== symptomName);
       } else {
         active.push(symptomName);
+        added = true;
       }
 
       await upsertDailyLog(user, logDate, { symptoms: active });
-      await api.editMessageReplyMarkup({
+      const symLabel = formatSymptomLabel(symptomName, lang);
+      await answerCb(
+        callbackQuery.id,
+        isFa ? `${added ? '✓ اضافه شد:' : 'حذف شد:'} ${symLabel}` : `${added ? '✓ Added' : 'Removed'} ${symLabel}`,
+      );
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
-        reply_markup: symptomsKeyboard(logDate, active),
+        reply_markup: symptomsKeyboard(logDate, active, lang),
       });
       return;
     }
 
     if (data.startsWith('log_mood:')) {
+      await answerCb(callbackQuery.id);
       const logDate = data.slice(9);
       const currentLog = await getDailyLog(user.id, logDate);
-
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `💭 <b>Log Mood</b> (${formatDisplayDate(logDate)})`,
-        parse_mode: 'HTML',
-        reply_markup: moodKeyboard(logDate, currentLog?.mood),
-      });
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? `💭 <b>ثبت حال‌وهوا</b> (${dStr})` : `💭 <b>Log Mood</b> (${dStr})`,
+        moodKeyboard(logDate, currentLog?.mood, lang),
+      );
       return;
     }
 
@@ -440,40 +612,34 @@ export default async function (callbackQuery, ctx) {
       const moodVal = parts[1];
       await upsertDailyLog(user, logDate, { mood: moodVal });
       const currentLog = await getDailyLog(user.id, logDate);
-
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: formatDailyLogCard(logDate, currentLog),
-        parse_mode: 'HTML',
-        reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
-      });
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(callbackQuery.id, `${isFa ? 'حال‌وهوا' : 'Mood'}: ${formatMoodLabel(moodVal, lang)} ✅`);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
     if (data.startsWith('log_back:') || data.startsWith('log_open:')) {
+      await answerCb(callbackQuery.id);
+      await clearFsm(user);
       const logDate = data.slice(data.indexOf(':') + 1);
       const currentLog = await getDailyLog(user.id, logDate);
-
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: formatDailyLogCard(logDate, currentLog),
-        parse_mode: 'HTML',
-        reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
-      });
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
     if (data.startsWith('log_pain:')) {
+      await answerCb(callbackQuery.id);
       const logDate = data.slice(9);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `⚡ <b>Log Pain Level</b> (${formatDisplayDate(logDate)})\n\nSelect your pain level:`,
-        parse_mode: 'HTML',
-        reply_markup: painKeyboard(logDate),
-      });
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? `⚡ <b>ثبت شدت درد</b> (${dStr})\n\nمیزان درد خود را انتخاب کنید:`
+          : `⚡ <b>Log Pain Level</b> (${dStr})\n\nSelect your pain level:`,
+        painKeyboard(logDate, lang),
+      );
       return;
     }
 
@@ -483,26 +649,27 @@ export default async function (callbackQuery, ctx) {
       const painVal = parseInt(parts[1], 10);
       await upsertDailyLog(user, logDate, { painLevel: painVal });
       const currentLog = await getDailyLog(user.id, logDate);
-
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: formatDailyLogCard(logDate, currentLog),
-        parse_mode: 'HTML',
-        reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
-      });
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(
+        callbackQuery.id,
+        isFa ? `شدت درد ${toPersianDigits(painVal)}/۵ ثبت شد ✅` : `Pain ${painVal}/5 saved ✅`,
+      );
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
     if (data.startsWith('log_mucus:')) {
+      await answerCb(callbackQuery.id);
       const logDate = data.slice(10);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `💧 <b>Log Cervical Fluid</b> (${formatDisplayDate(logDate)})\n\nSelect consistency:`,
-        parse_mode: 'HTML',
-        reply_markup: mucusKeyboard(logDate),
-      });
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? `💧 <b>ثبت ترشحات دهانه رحم</b> (${dStr})\n\nوضعیت را انتخاب کنید:`
+          : `💧 <b>Log Cervical Fluid</b> (${dStr})\n\nSelect consistency:`,
+        mucusKeyboard(logDate, lang),
+      );
       return;
     }
 
@@ -512,182 +679,457 @@ export default async function (callbackQuery, ctx) {
       const mucusVal = parts.slice(1).join('_');
       await upsertDailyLog(user, logDate, { cervicalMucus: mucusVal });
       const currentLog = await getDailyLog(user.id, logDate);
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(callbackQuery.id, isFa ? 'ترشحات ثبت شد ✅' : 'Cervical fluid saved ✅');
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
 
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: formatDailyLogCard(logDate, currentLog),
-        parse_mode: 'HTML',
-        reply_markup: dailyLogMenuKeyboard(logDate, currentLog),
-      });
+    if (data.startsWith('log_pms:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(8);
+      const currentLog = await getDailyLog(user.id, logDate);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? `🟠 <b>ثبت علائم پیش‌قاعدگی (PMS)</b> (${dStr})` : `🟠 <b>Log PMS Symptoms</b> (${dStr})`,
+        pmsKeyboard(logDate, currentLog?.pmsSymptoms || [], lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('logpms_')) {
+      const parts = data.slice(7).split('_');
+      const logDate = parts[0];
+      const pmsKey = parts.slice(1).join('_');
+      const currentLog = await getDailyLog(user.id, logDate);
+      const existing = Array.isArray(currentLog?.pmsSymptoms) ? [...currentLog.pmsSymptoms] : [];
+      const idx = existing.indexOf(pmsKey);
+      let statusMsg;
+      if (idx !== -1) {
+        existing.splice(idx, 1);
+        statusMsg = isFa ? '➖ حذف شد' : '➖ Removed';
+      } else {
+        existing.push(pmsKey);
+        statusMsg = isFa ? 'اضافه شد ✅' : 'Added ✅';
+      }
+      const updated = await upsertDailyLog(user, logDate, { pmsSymptoms: existing });
+      await answerCb(callbackQuery.id, statusMsg);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? `🟠 <b>ثبت علائم پیش‌قاعدگی (PMS)</b> (${dStr})` : `🟠 <b>Log PMS Symptoms</b> (${dStr})`,
+        pmsKeyboard(logDate, updated.pmsSymptoms || [], lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('log_energy:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(11);
+      const currentLog = await getDailyLog(user.id, logDate);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? `⚡ <b>ثبت سطح انرژی</b> (${dStr})` : `⚡ <b>Log Energy Level</b> (${dStr})`,
+        energyKeyboard(logDate, currentLog?.energyLevel, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('logenergy_')) {
+      const parts = data.slice(10).split('_');
+      const logDate = parts[0];
+      const energyVal = parts.slice(1).join('_');
+      await upsertDailyLog(user, logDate, { energyLevel: energyVal });
+      const currentLog = await getDailyLog(user.id, logDate);
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(callbackQuery.id, `${isFa ? 'انرژی' : 'Energy'}: ${formatEnergyLabel(energyVal, lang)} ✅`);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
+    if (data.startsWith('log_skin:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(9);
+      const currentLog = await getDailyLog(user.id, logDate);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? `✨ <b>ثبت وضعیت پوست</b> (${dStr})` : `✨ <b>Log Skin Condition</b> (${dStr})`,
+        skinKeyboard(logDate, currentLog?.skinCondition, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('logskin_')) {
+      const parts = data.slice(8).split('_');
+      const logDate = parts[0];
+      const skinVal = parts.slice(1).join('_');
+      await upsertDailyLog(user, logDate, { skinCondition: skinVal });
+      const currentLog = await getDailyLog(user.id, logDate);
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(callbackQuery.id, `${isFa ? 'پوست' : 'Skin'}: ${formatSkinLabel(skinVal, lang)} ✅`);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
+    if (data.startsWith('log_sex:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(8);
+      const currentLog = await getDailyLog(user.id, logDate);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? `❤️ <b>ثبت وضعیت رابطه</b> (${dStr})` : `❤️ <b>Log Sex Life</b> (${dStr})`,
+        sexActivityKeyboard(logDate, currentLog?.sexActivity, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('logsex_')) {
+      const parts = data.slice(7).split('_');
+      const logDate = parts[0];
+      const sexVal = parts.slice(1).join('_');
+      await upsertDailyLog(user, logDate, { sexActivity: sexVal });
+      const currentLog = await getDailyLog(user.id, logDate);
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(callbackQuery.id, `${formatSexLabel(sexVal, lang)} ✅`);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
     if (data.startsWith('log_note_prompt:')) {
+      await answerCb(callbackQuery.id);
       const logDate = data.slice(16);
-      await updateOnboardingStep(user, `awaiting_note:${logDate}`);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `✍️ <b>Add a daily note for ${formatDisplayDate(logDate)}</b>\n\nPlease type your note as a regular message in chat:`,
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: [[{ text: 'Cancel', callback_data: `log_open:${logDate}` }]],
+      await setFsm(user, 'awaiting_note', { logDate });
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.notePrompt(formatLocalizedDate(logDate, lang, true)),
+        {
+          inline_keyboard: [
+            [inlineBtn(isFa ? 'انصراف' : 'Cancel', { callbackData: `log_open:${logDate}`, style: 'danger', icon: 'cross' })],
+          ],
         },
-      });
+      );
       return;
     }
 
     if (data === 'log_close') {
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: '✅ <b>Daily log saved.</b> You can edit or add more anytime with /log.',
-        parse_mode: 'HTML',
+      await clearFsm(user);
+      await answerCb(callbackQuery.id, isFa ? 'ذخیره شد ✅' : 'Daily log saved ✅');
+      const todayStr = getUserToday(user);
+      const periodsList = await getUserPeriods(user.id);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      const prefix = `✅ <b>${isFa ? 'گزارش روزانه ذخیره شد' : 'Daily log saved'}</b>`;
+      await sendHome(chatId, user, periodsList, todayLog, todayStr, {
+        prefix,
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
 
     // ----------------------------------------------------
-    // 4. Main Menu Buttons & Status
+    // 5. Main Menu Buttons, Guide, Status, Stats, Modes
     // ----------------------------------------------------
-    if (data === 'menu:home') {
+    if (data === 'menu:home' || data === 'home:back' || data === 'prompt:cancel') {
+      await clearFsm(user);
+      await answerCb(callbackQuery.id);
       const todayStr = getUserToday(user);
       const periodsList = await getUserPeriods(user.id);
       const todayLog = await getDailyLog(user.id, todayStr);
-      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: card.text,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
+      await sendHome(chatId, user, periodsList, todayLog, todayStr, {
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
 
     if (data === 'menu:log_today') {
+      await answerCb(callbackQuery.id);
       const todayStr = getUserToday(user);
       const todayLog = await getDailyLog(user.id, todayStr);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: formatDailyLogCard(todayStr, todayLog),
-        parse_mode: 'HTML',
-        reply_markup: dailyLogMenuKeyboard(todayStr, todayLog),
+      const card = formatDailyLogCard(todayStr, todayLog, lang, {
+        trackingCategories: user?.trackingCategories,
       });
+      await showScreen(card.text, card.reply_markup);
       return;
     }
 
     if (data === 'menu:log_period' || data === 'menu:period_start') {
+      await answerCb(callbackQuery.id);
       const today = getUserToday(user);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: 'When did your period start?',
-        parse_mode: 'HTML',
-        reply_markup: quickDateKeyboard('pstart', today),
-      });
+      await showScreen(
+        isFa ? '🩸 <b>ثبت شروع پریود</b>\n\nپریود چه روزی شروع شد؟' : '🩸 <b>Log Period Start</b>\n\nWhen did your period start?',
+        quickDateKeyboard('pstart', today, lang),
+      );
       return;
     }
 
     if (data === 'menu:period_end') {
+      await answerCb(callbackQuery.id);
       const today = getUserToday(user);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: 'When did your period end?',
-        parse_mode: 'HTML',
-        reply_markup: quickDateKeyboard('pend', today),
-      });
+      await showScreen(
+        isFa ? '🛑 <b>ثبت پایان پریود</b>\n\nپریود چه روزی تمام شد؟' : '🛑 <b>Log Period End</b>\n\nWhen did your period end?',
+        quickDateKeyboard('pend', today, lang),
+      );
       return;
     }
 
     if (data === 'menu:history') {
+      await answerCb(callbackQuery.id);
       const periodsList = await getUserPeriods(user.id);
       const todayStr = getUserToday(user);
-      const card = formatHistoryCard(periodsList, todayStr, 0);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: card.text,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
-      });
+      const card = formatHistoryCard(periodsList, todayStr, 0, lang, user);
+      await showScreen(card.text, card.reply_markup);
       return;
     }
 
     if (data === 'menu:status') {
+      await answerCb(callbackQuery.id);
       const periodsList = await getUserPeriods(user.id);
       const todayStr = getUserToday(user);
-      const statusText = formatStatusCard(user, periodsList, todayStr);
-      await api.editMessageText({
+      await sendCycleStatusScreen(chatId, user, periodsList, todayStr, {
+        sourceMessage: callbackQuery.message,
+      });
+      return;
+    }
+
+    if (data === 'menu:feel') {
+      if (!user.consentAt) {
+        await answerCb(callbackQuery.id);
+        await showScreen(copy.needConsent, { inline_keyboard: [homeBackRow(lang)] });
+        return;
+      }
+      await answerCb(callbackQuery.id);
+      const todayStr = getUserToday(user);
+      const [periodsList, todayLog] = await Promise.all([
+        getUserPeriods(user.id),
+        getDailyLog(user.id, todayStr),
+      ]);
+      const card = formatFeelPickerCard(user, periodsList, todayLog, todayStr);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data.startsWith('feel:edit:')) {
+      if (!user.consentAt) {
+        await answerCb(callbackQuery.id);
+        await showScreen(copy.needConsent, { inline_keyboard: [homeBackRow(lang)] });
+        return;
+      }
+      await answerCb(callbackQuery.id);
+      const ymd = data.slice(10);
+      const dateStr = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
+      const [periodsList, logRow] = await Promise.all([
+        getUserPeriods(user.id),
+        getDailyLog(user.id, dateStr),
+      ]);
+      const card = formatFeelPickerCard(user, periodsList, logRow, dateStr);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'feel:cancel') {
+      await answerCb(callbackQuery.id, isFa ? '❌ لغو شد' : '❌ Cancelled');
+      const periodsList = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      await sendCycleStatusScreen(chatId, user, periodsList, todayStr, {
+        sourceMessage: callbackQuery.message,
+      });
+      return;
+    }
+
+    if (data.startsWith('feel:save:')) {
+      if (!user.consentAt) {
+        await answerCb(callbackQuery.id, isFa ? '⚠️ ابتدا ثبت‌نام / رضایت لازم است' : '⚠️ Consent required first', true);
+        return;
+      }
+      const rest = data.slice(10);
+      const [ymd, maskStr] = rest.split(':');
+      const dateStr = `${ymd.slice(0, 4)}-${ymd.slice(4, 6)}-${ymd.slice(6, 8)}`;
+      const mask = parseInt(maskStr, 10) || 0;
+
+      if (mask > 0) {
+        const existingLog = await getDailyLog(user.id, dateStr);
+        const merged = mergeFeelMaskIntoSymptoms(existingLog?.symptoms || [], mask);
+        await upsertDailyLog(user, dateStr, { symptoms: merged });
+      }
+
+      const periodsList = await getUserPeriods(user.id);
+      const card = formatFeelConfirmationCard(user, periodsList, dateStr, mask);
+      await answerCb(callbackQuery.id, mask > 0 ? (isFa ? '✅ ذخیره شد' : '✅ Saved') : (isFa ? '📝 موردی انتخاب نشد' : '📝 Nothing selected'));
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (/^feel:\d{8}:\d+:\d+$/.test(data)) {
+      const parts = data.split(':');
+      const ymd = parts[1];
+      const mask = parseInt(parts[2], 10) || 0;
+      const idx = parseInt(parts[3], 10);
+      const nextMask = mask ^ (1 << idx);
+      await answerCb(callbackQuery.id);
+      await safeEditReplyMarkup({
         chat_id: chatId,
         message_id: messageId,
-        text: statusText,
-        parse_mode: 'HTML',
+        reply_markup: feelKeyboard(ymd, nextMask, lang),
+      });
+      return;
+    }
+
+    if (data === 'menu:forecast') {
+      await answerCb(callbackQuery.id);
+      const [periodsList, dailyLogsList] = await Promise.all([
+        getUserPeriods(user.id),
+        getUserDailyLogs(user.id),
+      ]);
+      const card = formatForecastCard(user, periodsList, null, null, null, dailyLogsList);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data.startsWith('forecast:nav:')) {
+      await answerCb(callbackQuery.id);
+      const parts = data.split(':');
+      const navYear = parseInt(parts[2], 10);
+      const navMonth = parseInt(parts[3], 10);
+      const [periodsList, dailyLogsList] = await Promise.all([
+        getUserPeriods(user.id),
+        getUserDailyLogs(user.id),
+      ]);
+      const card = formatForecastCard(user, periodsList, navYear, navMonth, null, dailyLogsList);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'forecast:noop') {
+      await answerCb(callbackQuery.id);
+      return;
+    }
+
+    if (data === 'phase:info') {
+      await answerCb(callbackQuery.id);
+      const periodsList = await getUserPeriods(user.id);
+      const card = formatPhaseInfoCard(user, periodsList);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'menu:stats') {
+      await answerCb(callbackQuery.id);
+      const [periodsList, dailyLogsList] = await Promise.all([
+        getUserPeriods(user.id),
+        getUserDailyLogs(user.id),
+      ]);
+      const todayStr = getUserToday(user);
+      const card = formatStatsCard(user, periodsList, dailyLogsList, todayStr);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'menu:resume_predictions') {
+      await setUserCyclePrefs(user, { predictionsPaused: false });
+      const periodsList = await getUserPeriods(user.id);
+      if (user.pushOn && periodsList.length > 0) {
+        await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
+      }
+      await answerCb(callbackQuery.id, isFa ? 'پیش‌بینی‌ها فعال شدند ▶️' : 'Predictions resumed ▶️');
+      const todayStr = getUserToday(user);
+      await sendCycleStatusScreen(chatId, user, periodsList, todayStr, {
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
 
     if (data === 'menu:settings') {
-      await api.sendMessage({
-        chat_id: chatId,
-        text: MESSAGES.settings_menu,
-        parse_mode: 'HTML',
-        reply_markup: settingsKeyboard(user),
-      });
+      await clearFsm(user);
+      await answerCb(callbackQuery.id);
+      await showScreen(copy.settingsMenu, settingsKeyboard(user));
+      return;
+    }
+
+    if (data === 'menu:privacy') {
+      await answerCb(callbackQuery.id);
+      const encStatus = await getEncryptionStatus();
+      const card = formatPrivacyHubCard(user, encStatus);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'menu:partner_share') {
+      await answerCb(callbackQuery.id);
+      const share = await getOwnedPartnerShare(user.id);
+      const card = formatPartnerShareManageCard(user, share);
+      await showScreen(card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'menu:help' || data.startsWith('help:')) {
+      await answerCb(callbackQuery.id);
+      const topic = data === 'menu:help' ? 'overview' : data.slice(5);
+      const card = formatGuideCard(topic, lang);
+      await showScreen(card.text, card.reply_markup);
       return;
     }
 
     if (data === 'menu:modes') {
+      await answerCb(callbackQuery.id);
       const card = formatModesCard(user);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: card.text,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
-      });
+      await showScreen(card.text, card.reply_markup);
       return;
     }
 
     if (data.startsWith('mode:set:')) {
       const targetMode = data.slice(9);
+      if (targetMode === 'avoid' || !TRACKING_MODES[targetMode]) {
+        await answerCb(
+          callbackQuery.id,
+          isFa
+            ? '⚠️ محاسبات تقویمی روش پیشگیری نیستند؛ حالت ردیابی طبیعی فعال است.'
+            : '⚠️ Calendar estimates are not contraception; using standard Cycle Tracking.',
+          true,
+        );
+        const card = formatModesCard(user);
+        await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+        return;
+      }
       if (targetMode === 'contraception') {
+        await answerCb(callbackQuery.id);
         const card = formatContraceptionSelectCard(user);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: card.text,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
         return;
       }
       if (targetMode === 'pregnancy') {
+        await answerCb(callbackQuery.id);
         const periodsList = await getUserPeriods(user.id);
         const card = formatPregnancySetupCard(user, periodsList.length > 0);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: card.text,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+        return;
+      }
+      if (targetMode === 'postpartum') {
+        await answerCb(callbackQuery.id);
+        const card = formatPostpartumSetupCard(user);
+        await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
         return;
       }
       await setUserMode(user, targetMode);
       const periodsList = await getUserPeriods(user.id);
+      if (user.pushOn) {
+        await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
+      }
+      await answerCb(callbackQuery.id, isFa ? 'حالت ردیابی تغییر کرد ✅' : 'Tracking mode updated ✅');
       const todayStr = getUserToday(user);
       const todayLog = await getDailyLog(user.id, todayStr);
-      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `✅ <b>Tracking mode updated.</b>\n\n${card.text}`,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
+      const prefix = isFa ? '✅ <b>حالت ردیابی به‌روزرسانی شد.</b>' : '✅ <b>Tracking mode updated.</b>';
+      await sendHome(chatId, user, periodsList, todayLog, todayStr, {
+        prefix,
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
@@ -696,15 +1138,16 @@ export default async function (callbackQuery, ctx) {
       const contraType = data.slice(12);
       await setUserMode(user, 'contraception', { contraceptionType: contraType });
       const periodsList = await getUserPeriods(user.id);
+      if (user.pushOn) {
+        await syncSchedule(user, null).catch(() => {});
+      }
+      await answerCb(callbackQuery.id, isFa ? 'روش پیشگیری ذخیره شد ✅' : 'Contraception method saved ✅');
       const todayStr = getUserToday(user);
       const todayLog = await getDailyLog(user.id, todayStr);
-      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `✅ <b>Contraception method saved.</b>\n\n${card.text}`,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
+      const prefix = isFa ? '✅ <b>روش پیشگیری ذخیره شد.</b>' : '✅ <b>Contraception method saved.</b>';
+      await sendHome(chatId, user, periodsList, todayLog, todayStr, {
+        prefix,
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
@@ -717,261 +1160,448 @@ export default async function (callbackQuery, ctx) {
         dueDate = formatISODate(addDays(parseISODate(lastPeriod.startDate), 280));
       }
       await setUserMode(user, 'pregnancy', { pregnancyDueDate: dueDate });
+      if (user.pushOn) await syncSchedule(user, null).catch(() => {});
+      await answerCb(callbackQuery.id, isFa ? 'حالت بارداری فعال شد 🤰' : 'Pregnancy mode active 🤰');
       const todayStr = getUserToday(user);
       const todayLog = await getDailyLog(user.id, todayStr);
-      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `🤰 <b>Pregnancy mode active!</b> Due date calculated from your last period.\n\n${card.text}`,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
+      const prefix = isFa
+        ? '🤰 <b>حالت بارداری فعال شد!</b> تاریخ زایمان بر اساس آخرین پریود محاسبه شد.'
+        : '🤰 <b>Pregnancy mode active!</b> Due date calculated from your last period.';
+      await sendHome(chatId, user, periodsList, todayLog, todayStr, {
+        prefix,
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
 
     if (data === 'mode:preg_prompt') {
-      await updateOnboardingStep(user, 'awaiting_due_date');
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text:
-          '🤰 <b>Enter Estimated Due Date</b>\n\n' +
-          'Please type your clinician-estimated due date in YYYY-MM-DD format (e.g. 2027-04-15):',
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: [[{ text: 'Cancel', callback_data: 'menu:modes' }]],
-        },
+      await answerCb(callbackQuery.id);
+      await setFsm(user, 'awaiting_due_date');
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.dueDatePrompt,
+        cancelPromptKeyboard('menu:modes', lang),
+      );
+      return;
+    }
+
+    if (data === 'mode:post_prompt') {
+      await answerCb(callbackQuery.id);
+      await setFsm(user, 'awaiting_postpartum_date');
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.postpartumPrompt,
+        cancelPromptKeyboard('menu:modes', lang),
+      );
+      return;
+    }
+
+    if (data === 'mode:post_skip') {
+      await setUserMode(user, 'postpartum', { postpartumDate: null });
+      if (user.pushOn) await syncSchedule(user, null).catch(() => {});
+      await answerCb(callbackQuery.id, isFa ? 'حالت پس از زایمان فعال شد 🍼' : 'Postpartum mode active 🍼');
+      const periodsList = await getUserPeriods(user.id);
+      const todayStr = getUserToday(user);
+      const todayLog = await getDailyLog(user.id, todayStr);
+      const prefix = isFa ? '🍼 <b>حالت پس از زایمان فعال شد.</b>' : '🍼 <b>Postpartum mode active.</b>';
+      await sendHome(chatId, user, periodsList, todayLog, todayStr, {
+        prefix,
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
 
     if (data === 'quick_log:confirm') {
-      if (user.onboardingStep && user.onboardingStep.startsWith('quick:')) {
-        try {
-          const payload = JSON.parse(user.onboardingStep.slice(6));
-          if (payload.periodAction === 'start') {
-            await logPeriodStart(user, payload.date);
-          } else if (payload.periodAction === 'end') {
-            await logPeriodEnd(user, payload.date);
-          }
-          if (payload.dailyLog) {
-            await upsertDailyLog(user, payload.date, payload.dailyLog);
-          }
-        } catch {
-          // ignore parse error
+      const fsm = getFsm(user);
+      if (fsm.state === 'quick' && fsm.data) {
+        const payload = fsm.data;
+        if (payload.periodAction === 'start') {
+          await logPeriodStart(user, payload.date);
+        } else if (payload.periodAction === 'end') {
+          await logPeriodEnd(user, payload.date);
         }
-        await updateOnboardingStep(user, 'done');
+        if (payload.dailyLog && Object.keys(payload.dailyLog).length > 0) {
+          const logUpdate = { ...payload.dailyLog };
+          if (Array.isArray(logUpdate.symptoms) && logUpdate.symptoms.length > 0) {
+            const existing = await getDailyLog(user.id, payload.date);
+            const merged = new Set([...(Array.isArray(existing?.symptoms) ? existing.symptoms : []), ...logUpdate.symptoms]);
+            logUpdate.symptoms = Array.from(merged);
+          }
+          await upsertDailyLog(user, payload.date, logUpdate);
+        }
+        await clearFsm(user);
       }
+      await answerCb(callbackQuery.id, isFa ? 'ذخیره شد ✅' : 'Entry saved ✅');
       const periodsList = await getUserPeriods(user.id);
       const todayStr = getUserToday(user);
       const todayLog = await getDailyLog(user.id, todayStr);
-      const card = formatHomeCard(user, periodsList, todayLog, todayStr);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `✅ <b>Entry confirmed and saved!</b>\n\n${card.text}`,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
+      const prefix = isFa ? '✅ <b>اطلاعات با موفقیت ثبت شد!</b>' : '✅ <b>Entry confirmed and saved!</b>';
+      await sendHome(chatId, user, periodsList, todayLog, todayStr, {
+        prefix,
+        sourceMessage: callbackQuery.message,
       });
       return;
     }
 
     if (data === 'quick_log:cancel') {
-      await updateOnboardingStep(user, 'done');
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: '❌ <b>Cancelled.</b> No health entries were recorded.',
-        parse_mode: 'HTML',
-        reply_markup: {
-          inline_keyboard: [[{ text: '🏠 Home Dashboard', callback_data: 'menu:home' }]],
-        },
-      });
+      await clearFsm(user);
+      await answerCb(callbackQuery.id, isFa ? '❌ لغو شد' : '❌ Cancelled');
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? '❌ <b>لغو شد.</b> هیچ موردی ذخیره نشد.' : '❌ <b>Cancelled.</b> No health entries were recorded.',
+        { inline_keyboard: [homeBackRow(lang)] },
+      );
       return;
     }
 
     // ----------------------------------------------------
-    // 5. Namespaced Onboarding Callbacks (ob:*) with Step Guards (Item 6)
+    // 6. Namespaced Onboarding Callbacks (ob:*)
     // ----------------------------------------------------
     if (data.startsWith('ob:')) {
       const parts = data.split(':');
       const action = parts[1] || '';
       const arg = parts[2] || '';
 
-      // Back navigation
+      if (action === 'lang' && arg === 'toggle') {
+        const nextLang = lang === 'fa' ? 'en' : 'fa';
+        await setUserCyclePrefs(user, { lang: nextLang });
+        await answerCb(callbackQuery.id, nextLang === 'fa' ? '🌐 زبان: فارسی' : '🌐 Language: English');
+        await renderStep('welcome', user, chatId, false, messageId);
+        return;
+      }
+
       if (action === 'back') {
+        await answerCb(callbackQuery.id);
         let target = arg;
-        if (target === 'language') target = 'privacy';
+        if (target === 'language') target = 'welcome';
+        if (target === 'clue_bleed_days' && user.periodFrequency === 'none') {
+          target = 'clue_track';
+        }
         await updateOnboardingStep(user, target);
-        await renderStep(target, user, chatId);
+        await renderStep(target, user, chatId, false, messageId);
         return;
       }
 
-      // Welcome -> Privacy
+      if (action === 'self') {
+        if (arg === 'yes') {
+          if (!user.consentAt) await grantConsent(user);
+          await setUserCyclePrefs(user, {
+            remindTime: user.remindTime || '12:00',
+            remindDaysBefore: user.remindDaysBefore ?? 1,
+          });
+          await answerCb(callbackQuery.id, isFa ? 'عالی! بیایید شروع کنیم 🌸' : 'Great! Let’s personalize Orbit 🌸');
+          await updateOnboardingStep(user, 'clue_goals');
+          await renderStep('clue_goals', user, chatId, false, messageId);
+          return;
+        }
+        if (arg === 'partner') {
+          await answerCb(callbackQuery.id);
+          await updateOnboardingStep(user, 'partner_code');
+          await renderStep('partner_code', user, chatId, false, messageId);
+          return;
+        }
+      }
+
+      if (action === 'goal') {
+        if (arg === 'next') {
+          await answerCb(callbackQuery.id);
+          await updateOnboardingStep(user, 'clue_freq');
+          await renderStep('clue_freq', user, chatId, false, messageId);
+          return;
+        }
+        const currentGoals = Array.isArray(user.goals) ? [...user.goals] : [];
+        let updatedGoals;
+        if (arg === 'none') {
+          updatedGoals = currentGoals.includes('none') ? [] : ['none'];
+        } else {
+          const withoutNone = currentGoals.filter((g) => g !== 'none');
+          const idx = withoutNone.indexOf(arg);
+          if (idx !== -1) withoutNone.splice(idx, 1);
+          else withoutNone.push(arg);
+          updatedGoals = withoutNone;
+        }
+        let targetMode = 'tracking';
+        if (updatedGoals.includes('pregnancy')) targetMode = 'pregnancy';
+        else if (updatedGoals.includes('perimenopause')) targetMode = 'perimenopause';
+        else if (updatedGoals.includes('conceive')) targetMode = 'conceive';
+        await setUserMode(user, targetMode, { goals: updatedGoals });
+        await answerCb(callbackQuery.id);
+        await renderStep('clue_goals', user, chatId, false, messageId);
+        return;
+      }
+
+      if (action === 'freq') {
+        const prefs = { periodFrequency: arg };
+        if (arg === 'irregular') prefs.typicalCycleLength = null;
+        if (arg === 'none') prefs.predictionsPaused = true;
+        else if (user.mode !== 'pregnancy') prefs.predictionsPaused = false;
+        await setUserCyclePrefs(user, prefs);
+        await answerCb(callbackQuery.id);
+        await updateOnboardingStep(user, 'clue_track');
+        await renderStep('clue_track', user, chatId, false, messageId);
+        return;
+      }
+
+      if (action === 'track') {
+        if (arg === 'skip' || arg === 'next') {
+          if (arg === 'skip') {
+            await setUserCyclePrefs(user, { trackingCategories: [] });
+          }
+          await answerCb(callbackQuery.id);
+          const nextStep = user.periodFrequency === 'none' ? 'clue_bc' : 'clue_bleed_days';
+          await updateOnboardingStep(user, nextStep);
+          await renderStep(nextStep, user, chatId, false, messageId);
+          return;
+        }
+        const currentCats = Array.isArray(user.trackingCategories) ? [...user.trackingCategories] : [];
+        const idx = currentCats.indexOf(arg);
+        if (idx !== -1) currentCats.splice(idx, 1);
+        else currentCats.push(arg);
+        await setUserCyclePrefs(user, { trackingCategories: currentCats });
+        await answerCb(callbackQuery.id);
+        await renderStep('clue_track', user, chatId, false, messageId);
+        return;
+      }
+
+      if (action === 'bleed') {
+        if (arg === 'skip' || arg === 'next') {
+          const periodLen = arg === 'skip' ? null : (user.typicalPeriodLength || 4);
+          await setUserCyclePrefs(user, { typicalPeriodLength: periodLen });
+          await answerCb(callbackQuery.id);
+          await updateOnboardingStep(user, 'clue_bc');
+          await renderStep('clue_bc', user, chatId, false, messageId);
+          return;
+        }
+        const days = Math.min(10, Math.max(1, parseInt(arg, 10) || 4));
+        await setUserCyclePrefs(user, { typicalPeriodLength: days });
+        await answerCb(callbackQuery.id, isFa ? `🩸 ${toPersianDigits(days)} روز` : `🩸 ${days} days`);
+        await renderStep('clue_bleed_days', user, chatId, false, messageId);
+        return;
+      }
+
+      if (action === 'bc') {
+        if (arg === 'skip' || arg === 'next') {
+          if (arg === 'skip') {
+            await setUserCyclePrefs(user, { contraceptionType: null });
+          } else if (user.contraceptionType && isHormonalContraceptionMethod(user.contraceptionType) && user.mode !== 'pregnancy') {
+            await setUserMode(user, 'contraception', { contraceptionType: user.contraceptionType });
+          }
+          await answerCb(callbackQuery.id);
+          await updateOnboardingStep(user, 'timezone_cities');
+          await renderStep('timezone_cities', user, chatId, false, messageId);
+          return;
+        }
+        const nextType = user.contraceptionType === arg ? null : arg;
+        await setUserCyclePrefs(user, { contraceptionType: nextType });
+        await answerCb(callbackQuery.id);
+        await renderStep('clue_bc', user, chatId, false, messageId);
+        return;
+      }
+
       if (action === 'welcome' && arg === 'next') {
-        await updateOnboardingStep(user, 'privacy');
-        await renderStep('privacy', user, chatId);
+        await answerCb(callbackQuery.id);
+        await updateOnboardingStep(user, 'clue_goals');
+        await renderStep('clue_goals', user, chatId, false, messageId);
         return;
       }
 
-      // Consent Agree / Decline
       if (action === 'consent') {
         if (arg === 'agree') {
           await grantConsent(user);
-          // Advance to age-band question (Item 2)
-          await updateOnboardingStep(user, 'age_band');
-          await renderStep('age_band', user, chatId);
+          await answerCb(callbackQuery.id, isFa ? 'تأیید ثبت شد ✅' : 'Consent saved ✅');
+          await updateOnboardingStep(user, 'clue_goals');
+          await renderStep('clue_goals', user, chatId, false, messageId);
           return;
         }
         if (arg === 'decline') {
-          // Destructive step guard: only wipe if still unconsented
-          if (!user.consentAt || user.onboardingStep === 'privacy') {
+          await answerCb(callbackQuery.id);
+          if (!user.consentAt || user.onboardingStep === 'privacy' || user.onboardingStep === 'welcome') {
             await deleteUserData(user);
           }
-          await api.editMessageText({
-            chat_id: chatId,
-            message_id: messageId,
-            text: MESSAGES.onboarding_consent_declined,
-            parse_mode: 'HTML',
-          });
+          await safeEditOrSend(chatId, messageId, copy.consentDeclined);
           return;
         }
       }
 
-      // Age-band selection (Item 2)
       if (action === 'age') {
+        await answerCb(callbackQuery.id);
         const isTeen = arg === 'under18';
         await setUserCyclePrefs(user, { isTeen });
         await updateOnboardingStep(user, 'timezone_cities');
-        await renderStep('timezone_cities', user, chatId);
+        await renderStep('timezone_cities', user, chatId, false, messageId);
         return;
       }
 
-      // Timezone actions
       if (action === 'tz') {
+        await answerCb(callbackQuery.id);
         if (arg === 'choose_city') {
           await updateOnboardingStep(user, 'timezone_cities');
-          await renderStep('timezone_cities', user, chatId);
+          await renderStep('timezone_cities', user, chatId, false, messageId);
           return;
         }
         if (arg === 'type_city') {
           await updateOnboardingStep(user, 'timezone_city_text');
-          await api.editMessageText({
-            chat_id: chatId,
-            message_id: messageId,
-            text: MESSAGES.onboarding_timezone_type_prompt,
-            parse_mode: 'HTML',
+          await safeEditOrSend(chatId, messageId, copy.timezoneTypePrompt, {
+            inline_keyboard: [
+              [backBtn(isFa ? 'بازگشت' : 'Back', 'ob:back:timezone_cities')],
+            ],
           });
           return;
         }
         if (arg === 'current_time') {
           await updateOnboardingStep(user, 'timezone_time');
-          await renderStep('timezone_time', user, chatId);
+          await renderStep('timezone_time', user, chatId, false, messageId);
           return;
         }
       }
 
-      // Direct Timezone Set
       if (action === 'tz_set') {
         await updateTimezone(user, arg, false);
-        await updateOnboardingStep(user, 'period_date');
-        await renderStep('period_date', user, chatId);
+        await answerCb(callbackQuery.id, isFa ? `منطقه زمانی: ${arg} ✅` : `Timezone: ${arg} ✅`);
+        if (user.onboardingStep === 'done') {
+          await safeEditOrSend(chatId, messageId, copy.settingsMenu, settingsKeyboard(user));
+        } else {
+          await updateOnboardingStep(user, 'clue_reminder');
+          await renderStep('clue_reminder', user, chatId, false, messageId);
+        }
         return;
       }
 
-      // Fallback hour set (Item 5: flags isApproximateTz and informs user)
+      if (action === 'tz_skip') {
+        const defaultTz = isFa ? 'Asia/Tehran' : 'UTC';
+        await updateTimezone(user, defaultTz, true);
+        await answerCb(callbackQuery.id, `🌍 ${defaultTz}`);
+        await updateOnboardingStep(user, 'clue_reminder');
+        await renderStep('clue_reminder', user, chatId, false, messageId);
+        return;
+      }
+
       if (action === 'tz_hour') {
         const hour = parseInt(arg, 10);
         const resolvedTz = getTimezoneForHour(hour);
         await updateTimezone(user, resolvedTz, true);
-        await api.sendMessage({
+        await answerCb(callbackQuery.id, `🌍 ~${resolvedTz}`);
+        await safeSendMessage({
           chat_id: chatId,
-          text: `ℹ️ <i>Timezone set to ~${escapeHtml(resolvedTz)} based on your current hour. Reminders or dates may shift by an hour during daylight-saving transitions. You can choose an exact city in /settings anytime.</i>`,
+          text: isFa
+            ? `ℹ️ <i>منطقه زمانی شما حدوداً روی ~${escapeHtml(resolvedTz)} تنظیم شد. از بخش ⚙️ تنظیمات می‌توانید شهر دقیق را انتخاب کنید.</i>`
+            : `ℹ️ <i>Timezone set to ~${escapeHtml(resolvedTz)} based on your current hour. You can choose an exact city in ⚙️ Settings anytime.</i>`,
           parse_mode: 'HTML',
         });
-        await updateOnboardingStep(user, 'period_date');
-        await renderStep('period_date', user, chatId);
+        await updateOnboardingStep(user, 'clue_reminder');
+        await renderStep('clue_reminder', user, chatId);
         return;
       }
 
-      // Period Start Date
+      if (action === 'rem_opt') {
+        if (arg === 'days') {
+          const cycle = [1, 2, 3];
+          const cur = user.remindDaysBefore ?? 1;
+          const nextDays = cycle[(cycle.indexOf(cur) + 1) % cycle.length];
+          await setUserCyclePrefs(user, { remindDaysBefore: nextDays });
+        } else if (arg === 'time') {
+          const times = ['09:00', '12:00', '18:00', '21:00'];
+          const cur = user.remindTime || '12:00';
+          const nextTime = times[(times.indexOf(cur) + 1) % times.length];
+          await setUserCyclePrefs(user, { remindTime: nextTime });
+        } else if (arg === 'discreet') {
+          await setUserCyclePrefs(user, { discreet: !(user.discreet !== false) });
+        }
+        await answerCb(callbackQuery.id);
+        await renderStep('clue_reminder', user, chatId, false, messageId);
+        return;
+      }
+
       const todayISO = getUserToday(user);
+      const advanceAfterPeriodDate = async () => {
+        const shouldAskCycleLen =
+          user.periodFrequency !== 'irregular' &&
+          user.periodFrequency !== 'none' &&
+          user.mode !== 'pregnancy' &&
+          user.mode !== 'contraception' &&
+          user.mode !== 'postpartum';
+        if (shouldAskCycleLen) {
+          await updateOnboardingStep(user, 'cycle_length');
+          await renderStep('cycle_length', user, chatId, false, messageId);
+          return;
+        }
+        await updateOnboardingStep(user, 'done');
+        await safeDelete(chatId, messageId);
+        await renderStep('done', user, chatId);
+      };
+
       if (action === 'pdate') {
+        await answerCb(callbackQuery.id);
         if (arg === 'today') {
           await logPeriodStart(user, todayISO);
-          await updateOnboardingStep(user, 'cycle_length');
-          await renderStep('cycle_length', user, chatId);
+          await advanceAfterPeriodDate();
           return;
         }
         if (arg === 'yesterday') {
           const yest = formatISODate(addDays(parseISODate(todayISO), -1));
           await logPeriodStart(user, yest);
-          await updateOnboardingStep(user, 'cycle_length');
-          await renderStep('cycle_length', user, chatId);
+          await advanceAfterPeriodDate();
           return;
         }
         if (arg === 'calendar') {
           const todayDate = parseISODate(todayISO);
-          await api.editMessageText({
-            chat_id: chatId,
-            message_id: messageId,
-            text: 'Pick a date:',
-            parse_mode: 'HTML',
-            reply_markup: calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO),
-          });
+          await safeEditOrSend(
+            chatId,
+            messageId,
+            isFa ? '📅 <b>یک تاریخ انتخاب کنید:</b>' : '📅 <b>Pick a date:</b>',
+            calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang),
+          );
           return;
         }
         if (arg === 'unknown') {
           await updateOnboardingStep(user, 'approx_date');
-          await renderStep('approx_date', user, chatId);
+          await renderStep('approx_date', user, chatId, false, messageId);
           return;
         }
         if (arg === 'not_tracking') {
           await setUserCyclePrefs(user, { predictionsPaused: true });
           await updateOnboardingStep(user, 'done');
+          await safeDelete(chatId, messageId);
           await renderStep('done', user, chatId);
           return;
         }
       }
 
-      // Calendar Navigation & Picking
       if (action === 'cal_nav') {
+        await answerCb(callbackQuery.id);
         const navYear = parseInt(parts[2], 10);
         const navMonth = parseInt(parts[3], 10);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: 'Pick a date:',
-          parse_mode: 'HTML',
-          reply_markup: calendarKeyboard(navYear, navMonth, todayISO),
-        });
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          isFa ? '📅 <b>یک تاریخ انتخاب کنید:</b>' : '📅 <b>Pick a date:</b>',
+          calendarKeyboard(navYear, navMonth, todayISO, lang),
+        );
         return;
       }
 
       if (action === 'cal' && arg === 'noop') {
+        await answerCb(callbackQuery.id);
         return;
       }
 
       if (action === 'pdate_pick') {
         const chosenISO = arg;
         if (chosenISO > todayISO) {
-          await api.editMessageText({
-            chat_id: chatId,
-            message_id: messageId,
-            text: MESSAGES.onboarding_future_date_error,
-            parse_mode: 'HTML',
-          });
+          await answerCb(callbackQuery.id, copy.futureDateError, true);
           return;
         }
+        await answerCb(callbackQuery.id, isFa ? 'تاریخ ثبت شد ✅' : 'Date logged ✅');
         await logPeriodStart(user, chosenISO);
-        await updateOnboardingStep(user, 'cycle_length');
-        await renderStep('cycle_length', user, chatId);
+        await advanceAfterPeriodDate();
         return;
       }
 
-      // Approximate Dates (Item 10)
       if (action === 'approx') {
+        await answerCb(callbackQuery.id);
         let daysAgo = 14;
         if (arg !== 'placeholder') {
           daysAgo = parseInt(arg, 10) || 14;
@@ -979,55 +1609,100 @@ export default async function (callbackQuery, ctx) {
         const approxDate = formatISODate(addDays(parseISODate(todayISO), -daysAgo));
         await setUserCyclePrefs(user, { isApproximatePeriod: true });
         await logPeriodStart(user, approxDate, { isApproximate: true });
-        await updateOnboardingStep(user, 'cycle_length');
-        await renderStep('cycle_length', user, chatId);
+        await advanceAfterPeriodDate();
         return;
       }
 
-      // Usual Cycle Length (Item 9)
       if (action === 'clen') {
+        await answerCb(callbackQuery.id);
+        const fromSettings = user.onboardingStep === 'done';
         if (arg === 'other') {
-          await updateOnboardingStep(user, 'cycle_length_other');
-          await renderStep('cycle_length_other', user, chatId);
+          if (fromSettings) {
+            await setFsm(user, 'awaiting_cycle_length', {});
+            await safeEditOrSend(
+              chatId,
+              messageId,
+              copy.cycleLengthOtherPrompt,
+              cancelPromptKeyboard('menu:settings', lang),
+            );
+          } else {
+            await updateOnboardingStep(user, 'cycle_length_other');
+            await renderStep('cycle_length_other', user, chatId, false, messageId);
+          }
           return;
         }
+
         if (arg === 'irregular') {
-          // When irregular, we do NOT set typicalCycleLength to an assumed number
+          await setUserCyclePrefs(user, { periodFrequency: 'irregular', typicalCycleLength: null });
+        } else if (arg === 'placeholder') {
           await setUserCyclePrefs(user, { typicalCycleLength: null });
-          await updateOnboardingStep(user, 'reminders');
-          await renderStep('reminders', user, chatId);
-          return;
+        } else {
+          const parsed = parseInt(arg, 10);
+          const len = !Number.isNaN(parsed) && parsed >= 15 && parsed <= 90 ? parsed : 28;
+          const prefs = { typicalCycleLength: len };
+          if (user.periodFrequency === 'irregular') {
+            prefs.periodFrequency = 'regular';
+          }
+          await setUserCyclePrefs(user, prefs);
         }
-        let len = 28;
-        if (arg !== 'placeholder') {
-          len = parseInt(arg, 10) || 28;
+
+        if (user.pushOn) {
+          const periodsList = await getUserPeriods(user.id);
+          await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
         }
-        await setUserCyclePrefs(user, { typicalCycleLength: len });
-        await updateOnboardingStep(user, 'reminders');
-        await renderStep('reminders', user, chatId);
+
+        if (fromSettings) {
+          await safeEditOrSend(chatId, messageId, copy.settingsMenu, settingsKeyboard(user));
+        } else {
+          await updateOnboardingStep(user, 'done');
+          await safeDelete(chatId, messageId);
+          await renderStep('done', user, chatId);
+        }
         return;
       }
 
-      // Reminders Selection
       if (action === 'remind') {
         const enabled = arg === 'yes';
-        await setUserCyclePrefs(user, { remindersOn: enabled });
-        await updateOnboardingStep(user, 'done');
-        await renderStep('done', user, chatId);
+        if (enabled) {
+          const nowIso = new Date().toISOString();
+          await setUserCyclePrefs(user, {
+            remindersOn: true,
+            pushOn: true,
+            pushConsentAt: user.pushConsentAt || nowIso,
+            pushConsentVersion: '1.0',
+          });
+          await syncSchedule(user, null).catch(() => {});
+        } else {
+          await setUserCyclePrefs(user, { remindersOn: false, pushOn: false });
+        }
+
+        if (user.periodFrequency === 'none' || user.mode === 'pregnancy') {
+          await updateOnboardingStep(user, 'done');
+          await answerCb(callbackQuery.id, isFa ? 'راه‌اندازی کامل شد 🎉' : 'Setup complete 🎉');
+          await safeDelete(chatId, messageId);
+          await renderStep('done', user, chatId);
+          return;
+        }
+
+        await answerCb(callbackQuery.id, enabled ? (isFa ? 'یادآور روشن شد 🔔' : 'Reminders enabled 🔔') : undefined);
+        await updateOnboardingStep(user, 'period_date');
+        await renderStep('period_date', user, chatId, false, messageId);
         return;
       }
 
+      await answerCb(callbackQuery.id);
       return;
     }
 
     // ----------------------------------------------------
-    // 6. Direct Period Quick Logging Callbacks (Consent Guarded)
+    // 7. Direct Period Quick Logging Callbacks (Consent Guarded)
     // ----------------------------------------------------
     if (data.startsWith('pstart_') || data.startsWith('pend_')) {
       if (!user.consentAt) {
-        await api.sendMessage({
+        await answerCb(callbackQuery.id);
+        await safeSendMessage({
           chat_id: chatId,
-          text: 'Please start with /start to review privacy and provide consent before logging period data.',
+          text: copy.needConsent,
           parse_mode: 'HTML',
         });
         return;
@@ -1037,39 +1712,53 @@ export default async function (callbackQuery, ctx) {
     if (data.startsWith('pstart_')) {
       const dateISO = data.slice(7);
       if (dateISO === 'custom') {
+        await answerCb(callbackQuery.id);
         const today = getUserToday(user);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: 'Select from recent dates:',
-          parse_mode: 'HTML',
-          reply_markup: recentDatesKeyboard('pstart', today),
-        });
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          isFa ? '📅 <b>از تاریخ‌های اخیر انتخاب کنید:</b>' : '📅 <b>Select from recent dates:</b>',
+          recentDatesKeyboard('pstart', today, 14, lang),
+        );
         return;
       }
 
       try {
         const { period, promptGap, gapDays, alreadyLogged } = await logPeriodStart(user, dateISO);
+        await answerCb(
+          callbackQuery.id,
+          alreadyLogged
+            ? (isFa ? 'قبلاً ثبت شده بود ℹ️' : 'Already logged ℹ️')
+            : (isFa ? 'شروع پریود ثبت شد ✅' : 'Period start saved ✅'),
+        );
+        const formatted = formatLocalizedDate(period.startDate, lang, true);
         let replyText = alreadyLogged
-          ? `ℹ️ Period start was already logged for <b>${formatDisplayDate(parseISODate(period.startDate))}</b>.`
-          : `✅ Period start logged for <b>${formatDisplayDate(parseISODate(period.startDate))}</b>.`;
+          ? (isFa
+              ? `ℹ️ شروع پریود برای تاریخ <b>${formatted}</b> قبلاً ثبت شده بود.`
+              : `ℹ️ Period start was already logged for <b>${formatted}</b>.`)
+          : (isFa
+              ? `✅ <b>شروع پریود برای تاریخ ${formatted} ثبت شد.</b>`
+              : `✅ <b>Period start logged for ${formatted}.</b>`);
 
         if (promptGap) {
-          replyText += `\n\nℹ️ <i>Notice: short gap of ${gapDays} day(s) since previous period. Gaps under 3 days are typically treated as one continuous cycle.</i>`;
+          replyText += isFa
+            ? `\n\nℹ️ <i>توجه: فاصله کوتاه ${toPersianDigits(gapDays)} روز از پریود قبلی. فاصله‌های کمتر از ۳ روز معمولاً یک چرخه پیوسته محسوب می‌شوند.</i>`
+            : `\n\nℹ️ <i>Notice: short gap of ${gapDays} day(s) since previous period. Gaps under 3 days are typically treated as one continuous cycle.</i>`;
         }
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: replyText,
-          parse_mode: 'HTML',
-        });
+        const periodsList = await getUserPeriods(user.id);
+        const todayStr = getUserToday(user);
+        const todayLog = await getDailyLog(user.id, todayStr);
+        await safeDelete(chatId, messageId);
+        await sendHome(chatId, user, periodsList, todayLog, todayStr, { prefix: replyText });
       } catch (err) {
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: `⚠️ ${escapeHtml(err.userMessage || 'Could not log period start.')}`,
-          parse_mode: 'HTML',
-        });
+        const errMsg = getLocalizedDomainError(err, lang, 'Could not log period start.', 'امکان ثبت تاریخ شروع وجود نداشت.');
+        await answerCb(callbackQuery.id, errMsg, true);
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          `⚠️ ${escapeHtml(errMsg)}`,
+          { inline_keyboard: [homeBackRow(lang)] },
+        );
       }
       return;
     }
@@ -1077,55 +1766,55 @@ export default async function (callbackQuery, ctx) {
     if (data.startsWith('pend_')) {
       const dateISO = data.slice(5);
       if (dateISO === 'custom') {
+        await answerCb(callbackQuery.id);
         const today = getUserToday(user);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: 'Select from recent dates:',
-          parse_mode: 'HTML',
-          reply_markup: recentDatesKeyboard('pend', today),
-        });
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          isFa ? '📅 <b>از تاریخ‌های اخیر انتخاب کنید:</b>' : '📅 <b>Select from recent dates:</b>',
+          recentDatesKeyboard('pend', today, 14, lang),
+        );
         return;
       }
 
       try {
         const { period, warning } = await logPeriodEnd(user, dateISO);
-        let replyText = `✅ Period end logged for <b>${formatDisplayDate(parseISODate(period.endDate))}</b>.`;
+        await answerCb(callbackQuery.id, isFa ? 'پایان پریود ثبت شد ✅' : 'Period end saved ✅');
+        const formatted = formatLocalizedDate(period.endDate, lang, true);
+        let replyText = isFa
+          ? `✅ <b>پایان پریود برای تاریخ ${formatted} ثبت شد.</b>`
+          : `✅ <b>Period end logged for ${formatted}.</b>`;
         if (warning) {
           replyText += `\n\nℹ️ <i>${escapeHtml(warning)}</i>`;
         }
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: replyText,
-          parse_mode: 'HTML',
-        });
+        const periodsList = await getUserPeriods(user.id);
+        const todayStr = getUserToday(user);
+        const todayLog = await getDailyLog(user.id, todayStr);
+        await safeDelete(chatId, messageId);
+        await sendHome(chatId, user, periodsList, todayLog, todayStr, { prefix: replyText });
       } catch (err) {
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: `⚠️ ${escapeHtml(err.userMessage || 'Could not log period end.')}`,
-          parse_mode: 'HTML',
-        });
+        const errMsg = getLocalizedDomainError(err, lang, 'Could not log period end.', 'امکان ثبت تاریخ پایان وجود نداشت.');
+        await answerCb(callbackQuery.id, errMsg, true);
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          `⚠️ ${escapeHtml(errMsg)}`,
+          { inline_keyboard: [homeBackRow(lang)] },
+        );
       }
       return;
     }
 
     // ----------------------------------------------------
-    // 7. History Calendar, Wizard & Period Edit/Delete
+    // 8. History Calendar, Wizard & Period Edit/Delete
     // ----------------------------------------------------
     if (data.startsWith('hist:page:')) {
+      await answerCb(callbackQuery.id);
       const page = parseInt(data.slice(10), 10) || 0;
       const periods = await getUserPeriods(user.id);
       const todayStr = getUserToday(user);
-      const card = formatHistoryCard(periods, todayStr, page);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: card.text,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
-      });
+      const card = formatHistoryCard(periods, todayStr, page, lang, user);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
@@ -1133,17 +1822,12 @@ export default async function (callbackQuery, ctx) {
       const periodId = parseInt(data.slice(10), 10);
       const period = await getPeriodById(user.id, periodId);
       if (!period) {
-        await api.answerCallbackQuery({ callback_query_id: callbackQuery.id, text: 'Period entry not found.' });
+        await answerCb(callbackQuery.id, isFa ? '⚠️ دوره یافت نشد.' : '⚠️ Period entry not found.', true);
         return;
       }
-      const card = formatPeriodDetailCard(period);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: card.text,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
-      });
+      await answerCb(callbackQuery.id);
+      const card = formatPeriodDetailCard(period, lang);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
@@ -1152,30 +1836,27 @@ export default async function (callbackQuery, ctx) {
       const period = await getPeriodById(user.id, periodId);
       if (period) {
         const updated = await updatePeriod(user.id, periodId, { isApproximate: !period.isApproximate });
-        const card = formatPeriodDetailCard(updated);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: card.text,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        await answerCb(
+          callbackQuery.id,
+          updated.isApproximate
+            ? (isFa ? '🔄 علامت‌گذاری به‌عنوان تقریبی ~' : '🔄 Marked approximate ~')
+            : (isFa ? 'علامت‌گذاری به‌عنوان دقیق ✅' : 'Marked exact ✅'),
+        );
+        const card = formatPeriodDetailCard(updated, lang);
+        await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      } else {
+        await answerCb(callbackQuery.id);
       }
       return;
     }
 
     if (data.startsWith('hist:del_confirm:')) {
+      await answerCb(callbackQuery.id);
       const periodId = parseInt(data.slice(16), 10);
       const period = await getPeriodById(user.id, periodId);
       if (period) {
-        const card = formatPeriodDeleteConfirmCard(period);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: card.text,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        const card = formatPeriodDeleteConfirmCard(period, lang);
+        await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       }
       return;
     }
@@ -1183,55 +1864,101 @@ export default async function (callbackQuery, ctx) {
     if (data.startsWith('hist:del_do:')) {
       const periodId = parseInt(data.slice(12), 10);
       await deletePeriod(user.id, periodId);
-      await api.answerCallbackQuery({
-        callback_query_id: callbackQuery.id,
-        text: '✅ Period deleted.',
-      });
+      await answerCb(callbackQuery.id, isFa ? '✅ دوره حذف شد.' : '✅ Period deleted.');
       const periods = await getUserPeriods(user.id);
       const todayStr = getUserToday(user);
-      const card = formatHistoryCard(periods, todayStr, 0);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: card.text,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
-      });
+      const card = formatHistoryCard(periods, todayStr, 0, lang, user);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
     if (data === 'hist:add_wizard') {
+      await answerCb(callbackQuery.id);
       const today = getUserToday(user);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `➕ <b>Add Past Period Wizard</b>\n\nWhen did this past period start?`,
-        parse_mode: 'HTML',
-        reply_markup: quickDateKeyboard('hist_wiz_start', today),
-      });
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? '➕ <b>افزودن دوره گذشته</b>\n\nاین پریود چه روزی شروع شد؟'
+          : '➕ <b>Add Past Period Wizard</b>\n\nWhen did this past period start?',
+        quickDateKeyboard('hist_wiz_start', today, lang),
+      );
+      return;
+    }
+
+    if (data === 'hist:cal_noop') {
+      await answerCb(callbackQuery.id);
+      return;
+    }
+
+    if (data.startsWith('hist:wiz_cal:')) {
+      await answerCb(callbackQuery.id);
+      const parts = data.split(':');
+      const navYear = parseInt(parts[2], 10);
+      const navMonth = parseInt(parts[3], 10);
+      const todayISO = getUserToday(user);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? '📅 <b>تاریخ شروع پریود گذشته را انتخاب کنید:</b>' : '📅 <b>Select past period start date:</b>',
+        calendarKeyboard(navYear, navMonth, todayISO, lang, {
+          navPrefix: 'hist:wiz_cal',
+          pickPrefix: 'hist:wiz_pick',
+          backCallback: 'hist:add_wizard',
+          noopCallback: 'hist:cal_noop',
+        }),
+      );
+      return;
+    }
+
+    if (data.startsWith('hist:wiz_pick:')) {
+      const sDate = data.slice(14);
+      const todayISO = getUserToday(user);
+      if (sDate > todayISO) {
+        await answerCb(callbackQuery.id, copy.futureDateError, true);
+        return;
+      }
+      await answerCb(callbackQuery.id);
+      const dStr = formatLocalizedDate(sDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? `➕ <b>افزودن دوره گذشته</b>\n\nتاریخ شروع: <b>${dStr}</b>\n\nخونریزی چند روز طول کشید؟`
+          : `➕ <b>Add Past Period Wizard</b>\n\nStart date: <b>${dStr}</b>\n\nHow many days did bleeding last?`,
+        wizardDurationKeyboard(sDate, user.typicalPeriodLength || 5, lang),
+      );
       return;
     }
 
     if (data.startsWith('hist_wiz_start_')) {
-      let sDate = data.slice(15);
+      await answerCb(callbackQuery.id);
+      const sDate = data.slice(15);
       if (sDate === 'custom') {
-        const today = getUserToday(user);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: 'Select recent start date:',
-          parse_mode: 'HTML',
-          reply_markup: recentDatesKeyboard('hist_wiz_start', today),
-        });
+        const todayISO = getUserToday(user);
+        const todayDate = parseISODate(todayISO);
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          isFa ? '📅 <b>تاریخ شروع پریود گذشته را انتخاب کنید:</b>' : '📅 <b>Select past period start date:</b>',
+          calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang, {
+            navPrefix: 'hist:wiz_cal',
+            pickPrefix: 'hist:wiz_pick',
+            backCallback: 'hist:add_wizard',
+            noopCallback: 'hist:cal_noop',
+          }),
+        );
         return;
       }
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `➕ <b>Add Past Period Wizard</b>\n\nStart date: <b>${formatDisplayDate(sDate)}</b>\n\nHow many days did bleeding last?`,
-        parse_mode: 'HTML',
-        reply_markup: wizardDurationKeyboard(sDate, user.typicalCycleLength || 5),
-      });
+      const dStr = formatLocalizedDate(sDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? `➕ <b>افزودن دوره گذشته</b>\n\nتاریخ شروع: <b>${dStr}</b>\n\nخونریزی چند روز طول کشید؟`
+          : `➕ <b>Add Past Period Wizard</b>\n\nStart date: <b>${dStr}</b>\n\nHow many days did bleeding last?`,
+        wizardDurationKeyboard(sDate, user.typicalPeriodLength || 5, lang),
+      );
       return;
     }
 
@@ -1239,45 +1966,75 @@ export default async function (callbackQuery, ctx) {
       const parts = data.slice(13).split(':');
       const sDate = parts[0];
       const endChoice = parts[1];
+      const todayStr = getUserToday(user);
       const isApprox = endChoice === 'approx';
-      const eDate = isApprox ? null : endChoice;
+      const eDate = isApprox || endChoice > todayStr ? null : endChoice;
 
       try {
-        await addHistoricalPeriod(user.id, sDate, eDate, isApprox, 'history_wizard');
-        await api.answerCallbackQuery({
-          callback_query_id: callbackQuery.id,
-          text: '✅ Past period added!',
-        });
+        await addHistoricalPeriod(user.id, sDate, eDate, isApprox, 'history_wizard', todayStr);
+        await answerCb(callbackQuery.id, isFa ? '✅ دوره گذشته اضافه شد!' : '✅ Past period added!');
       } catch (err) {
-        await api.answerCallbackQuery({
-          callback_query_id: callbackQuery.id,
-          text: `⚠️ ${err.userMessage || 'Could not add period.'}`,
-        });
+        await answerCb(callbackQuery.id, `⚠️ ${getLocalizedDomainError(err, lang, 'Could not add period.', 'خطا در افزودن دوره.')}`, true);
       }
 
       const periods = await getUserPeriods(user.id);
-      const todayStr = getUserToday(user);
-      const card = formatHistoryCard(periods, todayStr, 0);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: card.text,
-        parse_mode: 'HTML',
-        reply_markup: card.reply_markup,
-      });
+      const card = formatHistoryCard(periods, todayStr, 0, lang, user);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
       return;
     }
 
     if (data.startsWith('hist:edit_start:')) {
+      await answerCb(callbackQuery.id);
       const periodId = data.slice(16);
       const today = getUserToday(user);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `✏️ <b>Change Period Start Date</b>\nSelect new start date:`,
-        parse_mode: 'HTML',
-        reply_markup: quickDateKeyboard(`hist_edit_s_${periodId}`, today),
-      });
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? '✏️ <b>تغییر تاریخ شروع پریود</b>\nتاریخ جدید را انتخاب کنید:'
+          : '✏️ <b>Change Period Start Date</b>\nSelect new start date:',
+        quickDateKeyboard(`hist_edit_s_${periodId}`, today, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('hist:es_cal:')) {
+      await answerCb(callbackQuery.id);
+      const parts = data.split(':');
+      const periodId = parts[2];
+      const navYear = parseInt(parts[3], 10);
+      const navMonth = parseInt(parts[4], 10);
+      const todayISO = getUserToday(user);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? '📅 <b>تاریخ جدید شروع را انتخاب کنید:</b>' : '📅 <b>Select new start date:</b>',
+        calendarKeyboard(navYear, navMonth, todayISO, lang, {
+          navPrefix: `hist:es_cal:${periodId}`,
+          pickPrefix: `hist:es_pick:${periodId}`,
+          backCallback: `hist:edit_start:${periodId}`,
+          noopCallback: 'hist:cal_noop',
+        }),
+      );
+      return;
+    }
+
+    if (data.startsWith('hist:es_pick:')) {
+      const rest = data.slice(13);
+      const colonIdx = rest.indexOf(':');
+      const periodId = parseInt(rest.slice(0, colonIdx), 10);
+      const dateISO = rest.slice(colonIdx + 1);
+      const todayISO = getUserToday(user);
+
+      try {
+        const updated = await updatePeriod(user.id, periodId, { startDate: dateISO }, todayISO);
+        await answerCb(callbackQuery.id, isFa ? 'تاریخ شروع ویرایش شد ✅' : 'Start date updated ✅');
+        const card = formatPeriodDetailCard(updated, lang);
+        const prefix = isFa ? '✅ تاریخ شروع به‌روزرسانی شد.' : '✅ Start date updated.';
+        await safeEditOrSend(chatId, messageId, `${prefix}\n\n${card.text}`, card.reply_markup);
+      } catch (err) {
+        await answerCb(callbackQuery.id, `⚠️ ${getLocalizedDomainError(err, lang, 'Invalid date', 'تاریخ نامعتبر')}`, true);
+      }
       return;
     }
 
@@ -1285,48 +2042,89 @@ export default async function (callbackQuery, ctx) {
       const rest = data.slice(12);
       const underIdx = rest.indexOf('_');
       const periodId = parseInt(rest.slice(0, underIdx), 10);
-      let dateISO = rest.slice(underIdx + 1);
+      const dateISO = rest.slice(underIdx + 1);
+      const todayISO = getUserToday(user);
       if (dateISO === 'custom') {
-        const today = getUserToday(user);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: 'Select from recent dates:',
-          parse_mode: 'HTML',
-          reply_markup: recentDatesKeyboard(`hist_edit_s_${periodId}`, today),
-        });
+        await answerCb(callbackQuery.id);
+        const todayDate = parseISODate(todayISO);
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          isFa ? '📅 <b>تاریخ جدید شروع را انتخاب کنید:</b>' : '📅 <b>Select new start date:</b>',
+          calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang, {
+            navPrefix: `hist:es_cal:${periodId}`,
+            pickPrefix: `hist:es_pick:${periodId}`,
+            backCallback: `hist:edit_start:${periodId}`,
+            noopCallback: 'hist:cal_noop',
+          }),
+        );
         return;
       }
 
       try {
-        const updated = await updatePeriod(user.id, periodId, { startDate: dateISO });
-        const card = formatPeriodDetailCard(updated);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: `✅ Start date updated.\n\n${card.text}`,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        const updated = await updatePeriod(user.id, periodId, { startDate: dateISO }, todayISO);
+        await answerCb(callbackQuery.id, isFa ? 'تاریخ شروع ویرایش شد ✅' : 'Start date updated ✅');
+        const card = formatPeriodDetailCard(updated, lang);
+        const prefix = isFa ? '✅ تاریخ شروع به‌روزرسانی شد.' : '✅ Start date updated.';
+        await safeEditOrSend(chatId, messageId, `${prefix}\n\n${card.text}`, card.reply_markup);
       } catch (err) {
-        await api.answerCallbackQuery({
-          callback_query_id: callbackQuery.id,
-          text: `⚠️ ${err.userMessage || 'Invalid date'}`,
-        });
+        await answerCb(callbackQuery.id, `⚠️ ${getLocalizedDomainError(err, lang, 'Invalid date', 'تاریخ نامعتبر')}`, true);
       }
       return;
     }
 
     if (data.startsWith('hist:edit_end:')) {
+      await answerCb(callbackQuery.id);
       const periodId = data.slice(14);
       const today = getUserToday(user);
-      await api.editMessageText({
-        chat_id: chatId,
-        message_id: messageId,
-        text: `✏️ <b>Change Period End Date</b>\nSelect new end date:`,
-        parse_mode: 'HTML',
-        reply_markup: quickDateKeyboard(`hist_edit_e_${periodId}`, today),
-      });
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa
+          ? '✏️ <b>تغییر تاریخ پایان پریود</b>\nتاریخ جدید را انتخاب کنید:'
+          : '✏️ <b>Change Period End Date</b>\nSelect new end date:',
+        quickDateKeyboard(`hist_edit_e_${periodId}`, today, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('hist:ee_cal:')) {
+      await answerCb(callbackQuery.id);
+      const parts = data.split(':');
+      const periodId = parts[2];
+      const navYear = parseInt(parts[3], 10);
+      const navMonth = parseInt(parts[4], 10);
+      const todayISO = getUserToday(user);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        isFa ? '📅 <b>تاریخ جدید پایان را انتخاب کنید:</b>' : '📅 <b>Select new end date:</b>',
+        calendarKeyboard(navYear, navMonth, todayISO, lang, {
+          navPrefix: `hist:ee_cal:${periodId}`,
+          pickPrefix: `hist:ee_pick:${periodId}`,
+          backCallback: `hist:edit_end:${periodId}`,
+          noopCallback: 'hist:cal_noop',
+        }),
+      );
+      return;
+    }
+
+    if (data.startsWith('hist:ee_pick:')) {
+      const rest = data.slice(13);
+      const colonIdx = rest.indexOf(':');
+      const periodId = parseInt(rest.slice(0, colonIdx), 10);
+      const dateISO = rest.slice(colonIdx + 1);
+      const todayISO = getUserToday(user);
+
+      try {
+        const updated = await updatePeriod(user.id, periodId, { endDate: dateISO }, todayISO);
+        await answerCb(callbackQuery.id, isFa ? 'تاریخ پایان ویرایش شد ✅' : 'End date updated ✅');
+        const card = formatPeriodDetailCard(updated, lang);
+        const prefix = isFa ? '✅ تاریخ پایان به‌روزرسانی شد.' : '✅ End date updated.';
+        await safeEditOrSend(chatId, messageId, `${prefix}\n\n${card.text}`, card.reply_markup);
+      } catch (err) {
+        await answerCb(callbackQuery.id, `⚠️ ${getLocalizedDomainError(err, lang, 'Invalid date', 'تاریخ نامعتبر')}`, true);
+      }
       return;
     }
 
@@ -1334,43 +2132,100 @@ export default async function (callbackQuery, ctx) {
       const rest = data.slice(12);
       const underIdx = rest.indexOf('_');
       const periodId = parseInt(rest.slice(0, underIdx), 10);
-      let dateISO = rest.slice(underIdx + 1);
+      const dateISO = rest.slice(underIdx + 1);
+      const todayISO = getUserToday(user);
       if (dateISO === 'custom') {
-        const today = getUserToday(user);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: 'Select from recent dates:',
-          parse_mode: 'HTML',
-          reply_markup: recentDatesKeyboard(`hist_edit_e_${periodId}`, today),
-        });
+        await answerCb(callbackQuery.id);
+        const todayDate = parseISODate(todayISO);
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          isFa ? '📅 <b>تاریخ جدید پایان را انتخاب کنید:</b>' : '📅 <b>Select new end date:</b>',
+          calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang, {
+            navPrefix: `hist:ee_cal:${periodId}`,
+            pickPrefix: `hist:ee_pick:${periodId}`,
+            backCallback: `hist:edit_end:${periodId}`,
+            noopCallback: 'hist:cal_noop',
+          }),
+        );
         return;
       }
 
       try {
-        const updated = await updatePeriod(user.id, periodId, { endDate: dateISO });
-        const card = formatPeriodDetailCard(updated);
-        await api.editMessageText({
-          chat_id: chatId,
-          message_id: messageId,
-          text: `✅ End date updated.\n\n${card.text}`,
-          parse_mode: 'HTML',
-          reply_markup: card.reply_markup,
-        });
+        const updated = await updatePeriod(user.id, periodId, { endDate: dateISO }, todayISO);
+        await answerCb(callbackQuery.id, isFa ? 'تاریخ پایان ویرایش شد ✅' : 'End date updated ✅');
+        const card = formatPeriodDetailCard(updated, lang);
+        const prefix = isFa ? '✅ تاریخ پایان به‌روزرسانی شد.' : '✅ End date updated.';
+        await safeEditOrSend(chatId, messageId, `${prefix}\n\n${card.text}`, card.reply_markup);
       } catch (err) {
-        await api.answerCallbackQuery({
-          callback_query_id: callbackQuery.id,
-          text: `⚠️ ${err.userMessage || 'Invalid date'}`,
-        });
+        await answerCb(callbackQuery.id, `⚠️ ${getLocalizedDomainError(err, lang, 'Invalid date', 'تاریخ نامعتبر')}`, true);
       }
+      return;
+    }
+
+    // ----------------------------------------------------
+    // 8. Partner Sharing Callbacks (partner:*)
+    // ----------------------------------------------------
+    if (data === 'partner:create') {
+      const share = await createOrRotatePartnerShare(user);
+      await answerCb(callbackQuery.id, isFa ? 'کد جدید ساخته شد 🔗' : 'Share code created 🔗');
+      const card = formatPartnerShareManageCard(user, share);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'partner:revoke') {
+      await revokePartnerShare(user);
+      await answerCb(callbackQuery.id, isFa ? 'دسترسی لغو شد 🗑' : 'Access revoked 🗑');
+      const card = formatPartnerShareManageCard(user, null);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'partner:refresh') {
+      await answerCb(callbackQuery.id, isFa ? 'به‌روزرسانی شد 🔄' : 'Refreshed 🔄');
+      const viewed = await getPartnerViewedCycle(user.tgId);
+      const card = viewed
+        ? formatPartnerViewerCard(user, viewed.owner, viewed.ownerPeriods, getUserToday(viewed.owner))
+        : formatPartnerViewerCard(user, null, []);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
+    if (data === 'partner:enter_code') {
+      await answerCb(callbackQuery.id);
+      await updateOnboardingStep(user, 'partner_code');
+      await safeEditOrSend(chatId, messageId, copy.partnerCodePrompt, partnerCodePromptKeyboard(lang));
+      return;
+    }
+
+    if (data === 'partner:switch_self') {
+      await unlinkPartnerView(user.tgId);
+      if (!user.consentAt) await grantConsent(user);
+      await setUserCyclePrefs(user, {
+        remindTime: user.remindTime || '12:00',
+        remindDaysBefore: user.remindDaysBefore ?? 1,
+      });
+      await answerCb(callbackQuery.id, isFa ? 'شروع ردیابی شخصی 🌸' : 'Starting personal tracker 🌸');
+      await updateOnboardingStep(user, 'clue_goals');
+      await renderStep('clue_goals', user, chatId, false, messageId);
       return;
     }
   } catch (err) {
     console.error(formatSafeErrorLog('callback_query', err));
+    if (isBotBlockedError(err)) {
+      if (user) await markUserInactive(user);
+      return;
+    }
     try {
-      await api.sendMessage({
+      await answerCb(callbackQuery.id, lang === 'fa' ? '⚠️ خطایی رخ داد' : '⚠️ An error occurred');
+    } catch {
+      // ignore
+    }
+    try {
+      await safeSendMessage({
         chat_id: chatId,
-        text: formatGenericError(err),
+        text: formatGenericError(err, lang),
         parse_mode: 'HTML',
       });
     } catch {
@@ -1378,4 +2233,3 @@ export default async function (callbackQuery, ctx) {
     }
   }
 }
-

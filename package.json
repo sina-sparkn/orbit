@@ -3,10 +3,12 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "@tgcloud/cli": "^0.2.0"
+    "@tgcloud/cli": "^0.2.0",
+    "sdk": "file:./tools/sdk_mock"
   },
   "scripts": {
-    "test": "node --test tests_tgcloud/ relay/test/",
+    "test": "node scripts/run_tests.mjs",
+    "test:raw": "node --test tests_tgcloud/*.test.js relay/test/*.test.js",
     "migrate": "tgcloud migrate",
     "deploy": "tgcloud migrate --local --yes && tgcloud push",
     "status": "tgcloud status",

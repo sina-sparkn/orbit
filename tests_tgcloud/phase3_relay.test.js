@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 
 import {
   buildSchedule,
+  getDefaultRemindTime,
   localToUtc,
   getUserLocalParts,
   isQuietHour,
@@ -250,4 +251,21 @@ test('Phase 3 — All proactive notification buttons route cleanly and obey 64-b
       assert(Buffer.byteLength(btn.callback_data, 'utf-8') <= 64);
     }
   }
+});
+
+test('Phase 3 — getDefaultRemindTime distributes default reminders across 09:00-09:14', () => {
+  assert.equal(getDefaultRemindTime(15), '09:00');
+  assert.equal(getDefaultRemindTime(22), '09:07');
+  assert.equal(getDefaultRemindTime(29), '09:14');
+
+  const user = {
+    tgId: 22,
+    pushOn: true,
+    pushConsentAt: '2026-11-01T10:00:00Z',
+    timezone: 'UTC',
+    mode: 'tracking',
+  };
+  const now = new Date('2026-11-16T06:00:00Z');
+  const items = buildSchedule(user, null, now);
+  assert.equal(items[0].fireAtUtc, '2026-11-16T09:07:00.000Z');
 });

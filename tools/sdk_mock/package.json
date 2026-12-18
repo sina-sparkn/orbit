@@ -1,0 +1,11 @@
+{
+  "name": "sdk",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./db": "./db.js",
+    "./api": "./index.js",
+    "./fetch": "./index.js"
+  }
+}

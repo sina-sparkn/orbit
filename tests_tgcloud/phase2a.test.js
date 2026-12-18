@@ -37,6 +37,7 @@ import { db } from 'sdk/db';
 test('Phase 2a — Home card renders accurate cycle status, active period, and today log', () => {
   const user = {
     id: 1,
+    lang: 'en',
     typicalCycleLength: 28,
     isTeen: false,
     isPregnant: false,
@@ -68,7 +69,7 @@ test('Phase 2a — Home card renders accurate cycle status, active period, and t
   assert(/Pain:.*2\/5/i.test(card.text), 'Must include pain level');
   assert(card.text.includes('cramps, fatigue'), 'Must include symptoms');
   assert(card.text.includes('Feeling better than yesterday'), 'Must include note');
-  assert(card.text.includes('Estimate only'), 'Must include clinical disclaimer');
+  assert(!card.text.includes('Estimate only'), 'Must not include bottom estimate disclaimer');
 
   // 2. Keyboard assertions: ongoing period -> "🩸 End Period" button
   const buttons = card.reply_markup.inline_keyboard.flat();
@@ -86,6 +87,7 @@ test('Phase 2a — Home card renders accurate cycle status, active period, and t
 test('Phase 2a — Home card renders "Log Period Start" when not currently bleeding', () => {
   const user = {
     id: 1,
+    lang: 'en',
     typicalCycleLength: 28,
     isTeen: false,
     isPregnant: false,
@@ -117,7 +119,7 @@ test('Phase 2a — Daily log polish: pain level, cervical mucus, and notes', () 
     note: 'Mild nausea in the morning',
   };
 
-  const card = formatDailyLogCard(logDate, log);
+  const card = formatDailyLogCard(logDate, log, 'en');
 
   assert(card.text.includes('Daily Log · Nov 16, 2026'), 'Card title must include date');
   assert(/Flow:.*heavy/i.test(card.text), 'Must show flow');
@@ -142,7 +144,7 @@ test('Phase 2a — History card lists past cycles and sparkline rhythm', () => {
     { id: 5, startDate: '2026-10-22', endDate: '2026-10-27', isApproximate: false }, // 28d
   ];
 
-  const card = formatHistoryCard(periods, '2026-11-01', 0);
+  const card = formatHistoryCard(periods, '2026-11-01', 0, 'en');
 
   assert(card.text.includes('Cycle History & Records'), 'Must include header');
   assert(/Total Cycles Recorded:.*5/i.test(card.text), 'Must list total count');
@@ -171,7 +173,7 @@ test('Phase 2a — Period detail & delete confirmation cards format accurately',
     note: 'Slight spotting before heavy bleed',
   };
 
-  const detailCard = formatPeriodDetailCard(period);
+  const detailCard = formatPeriodDetailCard(period, 'en');
   assert(detailCard.text.includes('Period Entry Details'), 'Must have title');
   assert(detailCard.text.includes('Sep 10, 2026'), 'Must display start date');
   assert(detailCard.text.includes('Sep 15, 2026'), 'Must display end date');
@@ -186,7 +188,7 @@ test('Phase 2a — Period detail & delete confirmation cards format accurately',
     assert(b.callback_data.length <= 64, `Callback data ${b.callback_data} must be <= 64 bytes`);
   }
 
-  const deleteCard = formatPeriodDeleteConfirmCard(period);
+  const deleteCard = formatPeriodDeleteConfirmCard(period, 'en');
   assert(deleteCard.text.includes('Delete Period Entry'), 'Delete card must have confirmation prompt');
   assert(deleteCard.text.includes('Sep 10, 2026'), 'Must reference specific start date');
 

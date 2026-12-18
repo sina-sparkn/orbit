@@ -6,6 +6,7 @@ import { parseISODate, addDays } from '../tgcloud/lib/cycle.js';
 
 test('Reminders — Period due within 2 days triggers heads-up banner', () => {
   const user = {
+    lang: 'en',
     remindersOn: true,
     fertileMsgsOn: false,
     isPregnant: false,
@@ -35,6 +36,7 @@ test('Reminders — Period due within 2 days triggers heads-up banner', () => {
 
 test('Reminders — Late period triggers warning banner', () => {
   const user = {
+    lang: 'en',
     remindersOn: true,
     fertileMsgsOn: false,
     isPregnant: false,
@@ -74,11 +76,11 @@ test('Reminders — Fertile window banner fires only when user has opted in', ()
   };
 
   // Opted out: fertileMsgsOn is false
-  const userOptOut = { remindersOn: true, fertileMsgsOn: false, isPregnant: false, predictionsPaused: false };
+  const userOptOut = { lang: 'en', remindersOn: true, fertileMsgsOn: false, isPregnant: false, predictionsPaused: false };
   assert.equal(getCatchUpBanners(userOptOut, prediction, today).length, 0);
 
   // Opted in: fertileMsgsOn is true
-  const userOptIn = { remindersOn: true, fertileMsgsOn: true, isPregnant: false, predictionsPaused: false };
+  const userOptIn = { lang: 'en', remindersOn: true, fertileMsgsOn: true, isPregnant: false, predictionsPaused: false };
   const banners = getCatchUpBanners(userOptIn, prediction, today);
   assert.equal(banners.length, 1);
   assert.equal(banners[0].type, 'fertile_window');

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 240px;
+    height: 220px;
+    overflow: hidden;
+    background: transparent;
+  }
+  .mascot {
+    position: relative;
+    width: 240px;
+    height: 220px;
+  }
+  .aura {
+    position: absolute;
+    left: 28px;
+    top: 22px;
+    width: 184px;
+    height: 176px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(255, 58, 138, 0.42) 0%, rgba(255, 58, 138, 0.12) 45%, rgba(255, 58, 138, 0) 74%);
+  }
+  svg {
+    position: absolute;
+    inset: 0;
+    width: 240px;
+    height: 220px;
+    overflow: visible;
+  }
+</style>
+</head>
+<body>
+  <div class="mascot">
+    <div class="aura"></div>
+    <svg viewBox="0 0 240 220" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="dropGrad" cx="38%" cy="32%" r="70%">
+          <stop offset="0%" stop-color="#ffc9e2"/>
+          <stop offset="38%" stop-color="#ff5da2"/>
+          <stop offset="82%" stop-color="#e11b74"/>
+          <stop offset="100%" stop-color="#9e0e50"/>
+        </radialGradient>
+        <linearGradient id="ringFrontGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+          <stop offset="0%" stop-color="#ff8dc0"/>
+          <stop offset="35%" stop-color="#ffc7e2"/>
+          <stop offset="75%" stop-color="#f23b8b"/>
+          <stop offset="100%" stop-color="#ff7ab4"/>
+        </linearGradient>
+        <linearGradient id="ringBackGrad" x1="0%" y1="50%" x2="100%" y2="50%">
+          <stop offset="0%" stop-color="#c83376"/>
+          <stop offset="50%" stop-color="#ff99c7"/>
+          <stop offset="100%" stop-color="#a81d60"/>
+        </linearGradient>
+        <radialGradient id="moonGrad" cx="35%" cy="32%" r="68%">
+          <stop offset="0%" stop-color="#ffe8f3"/>
+          <stop offset="55%" stop-color="#ff59a0"/>
+          <stop offset="100%" stop-color="#b81663"/>
+        </radialGradient>
+        <linearGradient id="glassSpec" x1="20%" y1="0%" x2="85%" y2="100%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+          <stop offset="55%" stop-color="#ffe6f2" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="#ffb3d7" stop-opacity="0"/>
+        </linearGradient>
+        <filter id="neon" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="4.5" result="blur"/>
+          <feMerge>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="SourceGraphic"/>
+          </feMerge>
+        </filter>
+      </defs>
+
+      <!-- Back half of tilted orbital ring -->
+      <g transform="translate(120 124) rotate(-17)">
+        <path d="M -80 0 A 80 20 0 0 1 80 0"
+              fill="none" stroke="url(#ringBackGrad)" stroke-width="6.8"
+              stroke-linecap="round" filter="url(#neon)" opacity="0.92"/>
+      </g>
+
+      <!-- 3D Glossy Pink Teardrop -->
+      <path d="M 120 42 C 127 64, 154 89, 154 114 A 34 34 0 1 1 86 114 C 86 89, 113 64, 120 42 Z"
+            fill="url(#dropGrad)" filter="url(#neon)"/>
+      <path d="M 114 66 C 103 86, 94 102, 96 122 C 98 132, 105 138, 112 140 C 107 125, 107 98, 116 74 Z"
+            fill="url(#glassSpec)"/>
+
+      <!-- Front half of tilted orbital ring -->
+      <g transform="translate(120 124) rotate(-17)">
+        <path d="M -80 0 A 80 20 0 0 0 80 0"
+              fill="none" stroke="url(#ringFrontGrad)" stroke-width="8.2"
+              stroke-linecap="round" filter="url(#neon)"/>
+      </g>
+
+      <!-- Orbiting pink sphere centered directly on front-right orbital arc -->
+      <circle cx="183" cy="118" r="10.2" fill="url(#moonGrad)" filter="url(#neon)"/>
+
+      <!-- Upper-right 4-point sparkle -->
+      <path d="M 176 38 Q 176 58 196 58 Q 176 58 176 78 Q 176 58 156 58 Q 176 58 176 38 Z"
+            fill="#ff7db8" filter="url(#neon)"/>
+    </svg>
+  </div>
+</body>
+</html>
