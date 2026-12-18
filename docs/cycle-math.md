@@ -34,7 +34,7 @@ Orbit strictly separates:
 
 ### 3.1 Exponential Recency Weighting
 Instead of a hard cutoff at 6 cycles, all `n` valid non-gap, non-outlier historical intervals receive exponential recency weights with half-life `H` (default `H = 4` cycles; narrowed to `min(2, H / 2)` when `patternShiftDetected` holds):
-- `w_i = 0.5 ^ (age_i / H)`, where `age_i = (n - 1) - i` for chronological index `i in [0 .. n - 1]`, normalized so `sum(w_i) = n`? No — normalized weights sum to `1` (`tilde_w_i = w_i / sum(w)`), and effective sample size is Kish ESS:
+- `w_i = 0.5 ^ (age_i / H)`, where `age_i = (n - 1) - i` for chronological index `i in [0 .. n - 1]`, normalized so weights sum to `1` (`tilde_w_i = w_i / sum(w)`), and effective sample size is Kish ESS:
   - `n_eff = 1 / sum(tilde_w_i^2)` (clamped `<= n`).
 
 ### 3.2 Principled Empirical-Bayes Shrinkage Posterior
@@ -95,7 +95,15 @@ Walk-forward simulation results (`tools/run_backtest.mjs`, fixed `seed = 202604`
 
 ---
 
-## 7. Calendar Arithmetic & Timezones
+## 7. Output Presentation & Derived Prediction Errors (Stage 8)
+
+- **Calibration-Gated Interval Labels (`formatIntervalCalibration`):** Home, Status, and Status Photo headings display explicit percentage coverage (`80% est. interval` / `بازه ~۸۰٪`) **only** when `confidenceFactors.isCalibratedProbability === true`. All uncalibrated/irregular/cold-start/flagged predictions display `Estimate` / `تخمین` with no percentage claim.
+- **4-Level Daily Fertility Display & Visual Ring (`buildStatusSummaryModel`, `ring_image.js`):** Daily status surfaces `'low' | 'medium' | 'high' | 'uncertain'` alongside its 1-sentence explanation (`assessDailyFertility`). Ring Today halo hues distinguish fertility levels (`high` magenta-pink, `medium` warm amber, `uncertain` lavender, `low` cool periwinkle) without misleading green safe-day colors.
+- **Derived Prediction Error History (`users.pred_error_diffs`):** On each newly logged non-approximate, non-gap period (`logPeriodStart`), Orbit stores only `|predictedNextPeriodPoint - actualStartDate|` (non-negative integer days, capped at max `6` integers) in `users.pred_error_diffs` — never storing extra historical prediction dates. UI cards display up to the last 3 values (e.g., `1, 2, 0d diff` / `۱، ۲، ۰ روز اختلاف`). Deleted with the `users` record on `deleteUserData()`.
+
+---
+
+## 8. Calendar Arithmetic & Timezones
 
 - All cycle date math uses strict UTC midnight (`Date.UTC`) with calendar validation (rejecting impossible dates such as `2025-02-29` while honoring leap years such as `2024-02-29`), isolating cycle-day math from DST hour transitions.
 - User local "today" and reminder wall-clock times use `Intl.DateTimeFormat` with the user's IANA timezone (`tz`).

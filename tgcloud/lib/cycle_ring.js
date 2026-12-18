@@ -2,6 +2,7 @@
 // Reuses predictCycle, getCyclePhase, getCycleDay from ./cycle.js without re-implementing prediction math.
 
 import { parseISODate, diffDays, predictCycle, getCycleDay, getCyclePhase } from './cycle.js';
+import { formatFertilityLevelLabel, toPersianDigits } from './i18n.js';
 
 const PHASE_KEY_MAP = {
   'Menstrual Phase': 'menstrual',
@@ -122,6 +123,116 @@ export function buildRingModel(user, periodsList, todayStr, options = {}) {
     phase,
     fertilityLevel: pred.fertilityLevel,
     fertilityAssessment: pred.fertilityAssessment,
+    intervalCalibration: formatIntervalCalibration(pred, options.lang === 'en' ? 'en' : 'fa'),
+    errorHistory: formatPredErrorHistory(user?.predErrorDiffs, options.lang === 'en' ? 'en' : 'fa'),
     prediction: pred,
+  };
+}
+
+/**
+ * Formats interval calibration state cleanly: shows explicit % ONLY when
+ * confidenceFactors.isCalibratedProbability === true; otherwise "Estimate" / "تخمین".
+ */
+export function formatIntervalCalibration(prediction, lang = 'fa') {
+  const isFa = lang === 'fa';
+  const cf = prediction?.confidenceFactors || {};
+  const isCalibrated = Boolean(cf.isCalibratedProbability);
+  const nominalPct = isCalibrated ? Number(cf.nominalCoverage || 80) : null;
+  return {
+    isCalibrated,
+    nominalCoverage: nominalPct,
+    basis: isCalibrated ? (cf.calibrationBasis || 'synthetic_backtest') : 'heuristic',
+    labelEn: isCalibrated ? `${nominalPct}% est. interval` : 'Estimate',
+    labelFa: isCalibrated ? `بازه ~${toPersianDigits(nominalPct)}٪` : 'تخمین',
+    badge: isFa
+      ? (isCalibrated ? `بازه ~${toPersianDigits(nominalPct)}٪` : 'تخمین')
+      : (isCalibrated ? `${nominalPct}% est. interval` : 'Estimate'),
+  };
+}
+
+/**
+ * Formats up to last 3 derived integer prediction error diffs cleanly without raw dates.
+ */
+export function formatPredErrorHistory(predErrorDiffs, lang = 'fa') {
+  const clean = Array.isArray(predErrorDiffs)
+    ? predErrorDiffs
+        .map((n) => Number(n))
+        .filter((n) => Number.isFinite(n) && n >= 0)
+        .map((n) => Math.round(n))
+        .slice(-6)
+    : [];
+  const last3 = clean.slice(-3);
+  if (last3.length === 0) {
+    return { diffs: [], recentAll: [], textEn: null, textFa: null, text: null };
+  }
+  const textEn = `${last3.join(', ')}d diff`;
+  const textFa = `${last3.map((n) => toPersianDigits(n)).join('، ')} روز اختلاف`;
+  return {
+    diffs: last3,
+    recentAll: clean,
+    textEn,
+    textFa,
+    text: lang === 'en' ? textEn : textFa,
+  };
+}
+
+/**
+ * Pure reusable status summary view-model (for bot messages, ring image, and future Mini App use).
+ * Combines interval calibration label, 4-level fertility explanation, and last 3 derived prediction errors.
+ */
+export function buildStatusSummaryModel(user, periodsList, todayStr, options = {}) {
+  const lang = options.lang === 'en' || user?.lang === 'en' ? 'en' : 'fa';
+  const ringModel = buildRingModel(user, periodsList, todayStr, { ...options, lang });
+  const errorHistory = formatPredErrorHistory(user?.predErrorDiffs, lang);
+  if (!ringModel) {
+    return {
+      lang,
+      ringModel: null,
+      intervalCalibration: formatIntervalCalibration(null, lang),
+      fertility: {
+        level: 'uncertain',
+        reasonKey: 'insufficient_data',
+        labelEn: formatFertilityLevelLabel('uncertain', 'en'),
+        labelFa: formatFertilityLevelLabel('uncertain', 'fa'),
+        label: formatFertilityLevelLabel('uncertain', lang),
+        explanationEn: 'Log at least one period start date to begin tracking.',
+        explanationFa: 'برای شروع ردیابی، حداقل یک تاریخ شروع پریود ثبت کنید.',
+        explanation:
+          lang === 'en'
+            ? 'Log at least one period start date to begin tracking.'
+            : 'برای شروع ردیابی، حداقل یک تاریخ شروع پریود ثبت کنید.',
+      },
+      errorHistory,
+      prediction: null,
+    };
+  }
+
+  const fa = ringModel.fertilityAssessment || {};
+  const level = ringModel.fertilityLevel || fa.level || 'uncertain';
+  const explanationEn = fa.explanationEn || '';
+  const explanationFa = fa.explanationFa || '';
+
+  return {
+    lang,
+    ringModel,
+    cycleDay: ringModel.cycleDay,
+    rawCycleDay: ringModel.rawCycleDay,
+    cycleLen: ringModel.cycleLen,
+    phaseKey: ringModel.phaseKey,
+    isLate: ringModel.isLate,
+    daysLate: ringModel.daysLate,
+    intervalCalibration: ringModel.intervalCalibration,
+    fertility: {
+      level,
+      reasonKey: fa.reasonKey || 'uncertain',
+      labelEn: formatFertilityLevelLabel(level, 'en'),
+      labelFa: formatFertilityLevelLabel(level, 'fa'),
+      label: formatFertilityLevelLabel(level, lang),
+      explanationEn,
+      explanationFa,
+      explanation: lang === 'en' ? explanationEn : explanationFa,
+    },
+    errorHistory,
+    prediction: ringModel.prediction,
   };
 }

@@ -636,7 +636,14 @@ export function renderRing(model, { progress = 1, lang = 'fa', size = 640 } = {}
       }
       drawSparkle(fBuf, size, size, mx, my, 12 * sFactor, [255, 255, 255], [239, 68, 68], tFinal);
     } else {
-      drawSparkle(fBuf, size, size, mx, my, 15.5 * sFactor, [255, 255, 255], [255, 78, 152], tFinal);
+      const fertGlowMap = {
+        high: [255, 78, 152],
+        medium: [255, 162, 76],
+        uncertain: [172, 160, 232],
+        low: [132, 178, 240],
+      };
+      const todayGlow = fertGlowMap[model.fertilityLevel] || [255, 78, 152];
+      drawSparkle(fBuf, size, size, mx, my, 15.5 * sFactor, [255, 255, 255], todayGlow, tFinal);
     }
 
     // Chromium HTML+CSS baked Orbit mascot centerpiece

@@ -15,7 +15,7 @@ import {
   generateSparkline,
 } from './cycle.js';
 import { generateCycleInsights } from './insights.js';
-import { buildRingModel } from './cycle_ring.js';
+import { buildRingModel, formatIntervalCalibration, formatPredErrorHistory } from './cycle_ring.js';
 import { renderRingPng } from './ring_image.js';
 import {
   renderStructuredCard,
@@ -461,6 +461,12 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
     const bar = cycleProgressBar(cycleDay, typicalLen);
     const barLocalized = isFa ? toPersianDigits(bar) : bar;
 
+    const cal = formatIntervalCalibration(pred, lang);
+    const errHist = formatPredErrorHistory(user?.predErrorDiffs, lang);
+    const fertAssess = pred.fertilityAssessment || null;
+    const fertLabel = fertAssess ? formatFertilityLevelLabel(fertAssess.level, lang) : '';
+    const fertExplain = fertAssess ? (isFa ? fertAssess.explanationFa : fertAssess.explanationEn) : '';
+
     sections.push({
       heading: isFa ? `${ce('drop')} وضعیت چرخه` : `${ce('drop')} YOUR CYCLE`,
       lines: isFa
@@ -469,12 +475,16 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
             `${escapeHtml(phase.name)}`,
             `طول معمول چرخه: ~${toPersianDigits(typicalLen)} روز`,
             `${barLocalized}`,
+            ...(fertLabel ? [`باروری امروز: <b>${escapeHtml(fertLabel)}</b>`] : []),
+            ...(fertExplain ? [`<i>${escapeHtml(fertExplain)}</i>`] : []),
           ]
         : [
             `<b>Day ${cycleDay}</b>`,
             `${escapeHtml(phase.name)}`,
             `Typical cycle: ~${typicalLen} days`,
             `${bar}`,
+            ...(fertLabel ? [`Today's fertility: <b>${escapeHtml(fertLabel)}</b>`] : []),
+            ...(fertExplain ? [`<i>${escapeHtml(fertExplain)}</i>`] : []),
           ],
     });
 
@@ -511,9 +521,18 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
             : `${ce('dotOrange')} <b>Est. PMS:</b> ${pmsStr}`,
         );
       }
+      if (errHist.diffs.length > 0) {
+        nextLines.push(
+          isFa
+            ? `<b>خطای ${toPersianDigits(errHist.diffs.length)} پیش‌بینی آخر:</b> ${escapeHtml(errHist.textFa)}`
+            : `<b>Recent accuracy:</b> ${escapeHtml(errHist.textEn)}`,
+        );
+      }
       nextLines.push(`<i>${escapeHtml(explain)}</i>`);
       sections.push({
-        heading: isFa ? `${ce('calendar')} پریود بعدی (تخمینی)` : `${ce('calendar')} YOUR NEXT PERIOD`,
+        heading: isFa
+          ? `${ce('calendar')} پریود بعدی (${escapeHtml(cal.labelFa)})`
+          : `${ce('calendar')} YOUR NEXT PERIOD (${escapeHtml(cal.labelEn)})`,
         lines: nextLines,
       });
     }
@@ -1026,6 +1045,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
       });
     }
   } else {
+    const cal = formatIntervalCalibration(pred, lang);
     const pmsStr = pred.pmsRange
       ? (isFa
           ? formatLocalizedDateRange(pred.pmsRange.start, pred.pmsRange.end, 'fa')
@@ -1035,15 +1055,25 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
       ? [
           `<b>${formatLocalizedDateRange(pred.nextPeriodRange.start, pred.nextPeriodRange.end, 'fa')}</b>`,
           ...(pmsStr ? [`${ce('dotOrange')} <b>بازه احتمالی پیش‌قاعدگی (PMS)</b>`, pmsStr] : []),
-          `<i>بازه تخمینی بر اساس تاریخ‌های ثبت‌شده شما (نه یک روز قطعی).</i>`,
+          `<i>${
+            cal.isCalibrated
+              ? 'بازه ~۸۰٪ بر اساس تاریخ‌های ثبت‌شده (کالیبره روی شبیه‌سازی؛ جایگزین پیشگیری نیست).'
+              : 'تخمین بر اساس تاریخ‌های ثبت‌شده شما (نه یک روز قطعی).'
+          }</i>`,
         ]
       : [
           `<b>${formatDateRange(pred.nextPeriodRange.start, pred.nextPeriodRange.end)}</b>`,
           ...(pmsStr ? [`${ce('dotOrange')} <b>Est. PMS window:</b> ${pmsStr}`] : []),
-          `<i>An estimated date range based on your recorded history.</i>`,
+          `<i>${
+            cal.isCalibrated
+              ? 'Estimated ~80% range from your history (synthetic-backtest calibrated; not contraception).'
+              : 'An estimated date range based on your recorded history.'
+          }</i>`,
         ];
     sections.push({
-      heading: isFa ? `${ce('drop')} پریود بعدی (تخمینی)` : `${ce('drop')} NEXT PERIOD (ESTIMATED)`,
+      heading: isFa
+        ? `${ce('drop')} پریود بعدی (${escapeHtml(cal.labelFa)})`
+        : `${ce('drop')} NEXT PERIOD (${escapeHtml(cal.labelEn)})`,
       lines: statusNextLines,
     });
   }
@@ -1093,6 +1123,14 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
   const regNote = localizeRegularityNote(pred.stats, user, lang);
   if (regNote) {
     confLines.push(`${ce('info')} <i>${escapeHtml(regNote)}</i>`);
+  }
+  const errHist = formatPredErrorHistory(user?.predErrorDiffs, lang);
+  if (errHist.diffs.length > 0) {
+    confLines.push(
+      isFa
+        ? `<b>خطای ${toPersianDigits(errHist.diffs.length)} پیش‌بینی آخر:</b> ${escapeHtml(errHist.textFa)}`
+        : `<b>Last ${errHist.diffs.length} prediction error${errHist.diffs.length === 1 ? '' : 's'}:</b> ${escapeHtml(errHist.textEn)}`,
+    );
   }
   sections.push({
     heading: isFa ? `${ce('target')} دقت تخمین` : `${ce('target')} PREDICTION CONFIDENCE`,
@@ -1172,6 +1210,8 @@ export function formatStatusPhotoCaption(
         : formatDateRange(pmsRange.start, pmsRange.end))
     : '';
 
+  const cal = model.intervalCalibration || formatIntervalCalibration(model.prediction, lang);
+  const errHist = model.errorHistory || formatPredErrorHistory(user?.predErrorDiffs, lang);
   const nextSection = model.isLate
     ? {
         heading: isFa ? `${ce('warning')} تاخیر پریود` : `${ce('warning')} PERIOD TIMING`,
@@ -1180,21 +1220,32 @@ export function formatStatusPhotoCaption(
           : [`Estimated around ${nextDateStr}`, `~${model.daysLate}d past estimated window`],
       }
     : {
-        heading: isFa ? `${ce('drop')} پریود بعدی (تخمینی)` : `${ce('drop')} NEXT PERIOD (EST.)`,
+        heading: isFa
+          ? `${ce('drop')} پریود بعدی (${escapeHtml(cal.labelFa)})`
+          : `${ce('drop')} NEXT PERIOD (${escapeHtml(cal.labelEn)})`,
         lines: isFa
           ? [
               `حدود ${nextDateStr} (~${toPersianDigits(model.nextPeriodInDays)} روز باقی‌مانده)`,
               ...(pmsStr ? [`${ce('dotOrange')} <b>بازه احتمالی پیش‌قاعدگی (PMS)</b>`, pmsStr] : []),
+              ...(errHist.diffs.length > 0
+                ? [`خطای ${toPersianDigits(errHist.diffs.length)} پیش‌بینی آخر: ${escapeHtml(errHist.textFa)}`]
+                : []),
             ]
           : [
               `Around ${nextDateStr} (~${model.nextPeriodInDays}d left)`,
               ...(pmsStr ? [`${ce('dotOrange')} Est. PMS: ${pmsStr}`] : []),
+              ...(errHist.diffs.length > 0
+                ? [`Last ${errHist.diffs.length} prediction error${errHist.diffs.length === 1 ? '' : 's'}: ${escapeHtml(errHist.textEn)}`]
+                : []),
             ],
       };
 
   const fertilityLevelStr = model.fertilityAssessment
     ? formatFertilityLevelLabel(model.fertilityAssessment.level, lang)
     : phaseCopy.fertility;
+  const fertExplain = model.fertilityAssessment
+    ? (isFa ? model.fertilityAssessment.explanationFa : model.fertilityAssessment.explanationEn)
+    : '';
   const lowConfNoteLine = model.prediction?.confidenceFactors?.isLowConfidenceFlag
     ? [isFa ? `⚠️ <i>پیش‌بینی کم‌اعتماد (بازه پهن‌تر)</i>` : `⚠️ <i>Low-confidence prediction (widened window)</i>`]
     : [];
@@ -1210,12 +1261,14 @@ export function formatStatusPhotoCaption(
               `<b>روز ${toPersianDigits(model.rawCycleDay)}</b> از ~${toPersianDigits(model.cycleLen)} روز`,
               `${escapeHtml(phaseCopy.title)}${model.isPmsWindow ? ' · 🟠 پنجره PMS' : ''}`,
               `باروری امروز: ${escapeHtml(fertilityLevelStr)}`,
+              ...(fertExplain ? [`<i>${escapeHtml(fertExplain)}</i>`] : []),
               ...lowConfNoteLine,
             ]
           : [
               `<b>Day ${model.rawCycleDay}</b> of ~${model.cycleLen} days`,
               `${escapeHtml(phaseCopy.title)}${model.isPmsWindow ? ' · 🟠 PMS window' : ''}`,
               `Today's fertility: ${escapeHtml(fertilityLevelStr)}`,
+              ...(fertExplain ? [`<i>${escapeHtml(fertExplain)}</i>`] : []),
               ...lowConfNoteLine,
             ],
       },

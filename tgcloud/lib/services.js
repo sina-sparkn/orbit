@@ -115,11 +115,31 @@ function parseDecryptedBool(val) {
   return val === true || val === 1 || val === '1' || val === 'true';
 }
 
+export function normalizePredErrorDiffs(raw) {
+  if (raw == null || raw === '') return [];
+  let arr = raw;
+  if (typeof raw === 'string') {
+    try {
+      arr = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map((v) => Number(v))
+    .filter((n) => Number.isFinite(n) && n >= 0 && n <= 90)
+    .map((n) => Math.round(n))
+    .slice(-6);
+}
+
 async function decodeUserRow(row) {
   if (!row) return row;
+  const normalizedDiffs = normalizePredErrorDiffs(row.predErrorDiffs);
   if (!(await hasEncryptionKey())) {
     return {
       ...row,
+      predErrorDiffs: normalizedDiffs,
       isBreastfeeding: parseDecryptedBool(row.isBreastfeeding),
       pcosDiagnosed: parseDecryptedBool(row.pcosDiagnosed),
     };
@@ -127,6 +147,7 @@ async function decodeUserRow(row) {
   const aad = `users:${row.id}`;
   return {
     ...row,
+    predErrorDiffs: normalizedDiffs,
     contraceptionType: await decryptField(row.contraceptionType, null, aad),
     pregnancyDueDate: await decryptField(row.pregnancyDueDate, null, aad),
     postpartumDate: await decryptField(row.postpartumDate, null, aad),
@@ -172,6 +193,7 @@ export async function getOrCreateUser(tgId) {
       remindTime: getDefaultRemindTime(tgId),
       onboardingStep: 'welcome',
       lutealPhaseLength: null,
+      predErrorDiffs: null,
       createdAt: new Date().toISOString(),
     }).returning().run();
     user = res[0];
@@ -673,6 +695,36 @@ export async function logPeriodStart(user, startDate, options = {}) {
     startDate,
     isApproximate: Boolean(isApproximate),
   });
+  let computedErrDiff = null;
+  if (
+    !isApproximate &&
+    !['pregnancy', 'postpartum', 'contraception'].includes(user.mode || 'tracking')
+  ) {
+    const priorPeriods = existing.filter((p) => p.startDate < startDate);
+    if (priorPeriods.length >= 1) {
+      try {
+        const priorPred = predictCycle(priorPeriods, {
+          today: startDate,
+          isTeen: Boolean(user.isTeen),
+          isPregnant: Boolean(user.isPregnant),
+          mode: user.mode || 'tracking',
+          contraceptionType: user.contraceptionType ?? null,
+          postpartum: user.mode === 'postpartum',
+          breastfeeding: Boolean(user.isBreastfeeding),
+          pcosDiagnosed: Boolean(user.pcosDiagnosed),
+          userTypicalLength: user.typicalCycleLength ?? null,
+          isApproximate: Boolean(user.isApproximatePeriod),
+          lutealDays: user.lutealPhaseLength ?? null,
+          periodFrequency: user.periodFrequency ?? null,
+        });
+        if (priorPred?.nextPeriodPoint) {
+          computedErrDiff = Math.abs(diffDays(priorPred.nextPeriodPoint, parseISODate(startDate)));
+        }
+      } catch {
+        computedErrDiff = null;
+      }
+    }
+  }
   const res = await db.insert(periods).values(insertFields).returning().run();
 
   const userUpdate = {};
@@ -707,6 +759,16 @@ export async function logPeriodStart(user, startDate, options = {}) {
     }
   } catch {
     // Non-blocking gap detection
+  }
+
+  if (!pendingGap && computedErrDiff != null && Number.isFinite(computedErrDiff) && computedErrDiff >= 0 && computedErrDiff <= 45) {
+    try {
+      const nextDiffs = [...normalizePredErrorDiffs(user.predErrorDiffs), Math.round(computedErrDiff)].slice(-6);
+      await db.update(users).set({ predErrorDiffs: nextDiffs }).where(eq(users.id, user.id)).run();
+      user.predErrorDiffs = nextDiffs;
+    } catch {
+      // Non-blocking derived error diff persistence
+    }
   }
 
   return {
@@ -1119,6 +1181,7 @@ export async function exportUserData(user, options = {}) {
       pregnancyDueDate: decodedUser.pregnancyDueDate || null,
       postpartumDate: decodedUser.postpartumDate || null,
       lutealPhaseLength: decodedUser.lutealPhaseLength ?? null,
+      predErrorDiffs: normalizePredErrorDiffs(decodedUser.predErrorDiffs),
       goals: decodedUser.goals || null,
       trackingCategories: decodedUser.trackingCategories || null,
       typicalCycleLength: decodedUser.typicalCycleLength ?? null,

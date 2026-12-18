@@ -70,6 +70,8 @@ test('Erasure — Schema-driven verification: all exported tables with user data
     assert.equal(cond.op, 'eq', `Delete on ${del.tableName} must use eq condition`);
     assert.equal(cond.b, 42, `Delete on ${del.tableName} must filter by user.id`);
   }
+  // Confirm predErrorDiffs column is defined on users so delete(users) erases it completely
+  assert('predErrorDiffs' in schema.users._columns, 'users schema must include predErrorDiffs');
 });
 
 test('Erasure — Confirmation copy is explicit, uncompromising, and irreversible', () => {
