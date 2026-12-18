@@ -27,6 +27,8 @@ import {
 import { db } from 'sdk';
 import { generateCycleInsights } from '../tgcloud/lib/insights.js';
 import { COPY } from '../tgcloud/lib/strings.js';
+import messageHandler from '../tgcloud/handlers/message.js';
+import { api } from 'sdk';
 
 function makeRegularPeriods(count, startIso = '2026-01-01', len = 28) {
   const out = [];
@@ -408,5 +410,42 @@ test('Item 7 (C1-b) — extractPersonalLutealLengths excludes missed_confirmed, 
       { id: 2, startDate: '2025-04-23', isApproximate: false, gapStatus: status },
     ];
     assert.deepEqual(extractPersonalLutealLengths(ps, logs), [], `gapStatus=${status} must be excluded`);
+  }
+});
+
+test('Item 8 (C3-b) — unrecognized slash command clears awaiting_bbt FSM state', async () => {
+  const userRow = {
+    id: 1,
+    tgId: 5555,
+    tz: 'UTC',
+    lang: 'en',
+    consentAt: '2026-01-01T00:00:00Z',
+    onboardingStep: 'fsm:awaiting_bbt:{"logDate":"2026-06-22"}',
+  };
+  const origDb = { select: db.select, insert: db.insert, update: db.update };
+  const origSend = api.sendMessage;
+  db.select = () => ({
+    from: (tbl) => ({
+      where: () => ({
+        get: async () => (tbl._name === 'users' ? userRow : undefined),
+        all: async () => [],
+      }),
+    }),
+  });
+  db.insert = () => ({ values: () => ({ run: async () => ({}) }) });
+  db.update = () => ({
+    set: (patch) => ({
+      where: () => ({
+        run: async () => { Object.assign(userRow, patch); return { rowsAffected: 1 }; },
+      }),
+    }),
+  });
+  api.sendMessage = async () => ({ message_id: 1 });
+  try {
+    await messageHandler({ chat: { id: 5555, type: 'private' }, from: { id: 5555 }, text: '/unknown_cmd' }, {});
+    assert.equal(userRow.onboardingStep, 'done');
+  } finally {
+    Object.assign(db, origDb);
+    api.sendMessage = origSend;
   }
 });

@@ -100,6 +100,9 @@ export default async function (message, ctx) {
       if (handled) return;
 
       if (user.consentAt && (user.onboardingStep === 'done' || getFsm(user).state)) {
+        if (getFsm(user).state) {
+          await clearFsm(user);
+        }
         await safeSendMessage({
           chat_id: chatId,
           text: copy.unrecognized,
