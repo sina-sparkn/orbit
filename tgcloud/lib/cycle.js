@@ -176,14 +176,220 @@ export function calculateCycleLengths(periods) {
   return lengths;
 }
 
+const DEFAULT_HALF_LIFE_CYCLES = 4;
+const DEFAULT_LUTEAL_VARIANCE = 2.25; // SD ~ 1.5 days
+const EMPIRICAL_QUANTILE_MIN_N = 6;
+const DEFAULT_QUANTILE_LOW = 0.10;
+const DEFAULT_QUANTILE_HIGH = 0.90;
+
+export const GROUP_CYCLE_PRIORS = {
+  adult: {
+    group: 'adult',
+    mean: 28.0,
+    priorSd: 3.2,
+    defaultObsSd: 3.2,
+    normMin: 24,
+    normMax: 38,
+  },
+  teen: {
+    group: 'teen',
+    mean: 31.0,
+    priorSd: 4.5,
+    defaultObsSd: 4.5,
+    normMin: 21,
+    normMax: 45,
+  },
+  perimenopause: {
+    group: 'perimenopause',
+    mean: 33.0,
+    priorSd: 6.5,
+    defaultObsSd: 6.5,
+    normMin: 21,
+    normMax: 60,
+  },
+};
+
+export function resolveGroupPrior({ isTeen = false, mode = 'tracking', ageGroup = null } = {}) {
+  if (ageGroup && GROUP_CYCLE_PRIORS[ageGroup]) return GROUP_CYCLE_PRIORS[ageGroup];
+  if (mode === 'perimenopause') return GROUP_CYCLE_PRIORS.perimenopause;
+  if (isTeen) return GROUP_CYCLE_PRIORS.teen;
+  return GROUP_CYCLE_PRIORS.adult;
+}
+
+export function computeExponentialWeights(count, halfLifeCycles = DEFAULT_HALF_LIFE_CYCLES) {
+  if (!Number.isFinite(count) || count <= 0) {
+    return { weights: [], effectiveSampleSize: 0, v2: 1 };
+  }
+  const hl = Math.max(0.5, Number(halfLifeCycles) || DEFAULT_HALF_LIFE_CYCLES);
+  const raw = [];
+  let sum = 0;
+  for (let i = 0; i < count; i++) {
+    const age = (count - 1) - i;
+    const w = Math.pow(0.5, age / hl);
+    raw.push(w);
+    sum += w;
+  }
+  const weights = raw.map((w) => w / sum);
+  const v2 = weights.reduce((acc, w) => acc + (w * w), 0);
+  const effectiveSampleSize = v2 > 0 ? 1 / v2 : count;
+  return { weights, effectiveSampleSize, v2 };
+}
+
+export function weightedMedian(values, weights) {
+  if (!Array.isArray(values) || values.length === 0) return null;
+  if (values.length === 1) return values[0];
+  const pairs = values
+    .map((v, i) => ({ v, w: weights[i] ?? 0 }))
+    .sort((a, b) => a.v - b.v);
+  let cum = 0;
+  for (let i = 0; i < pairs.length; i++) {
+    const prevCum = cum;
+    cum += pairs[i].w;
+    if (cum >= 0.5) {
+      if (i > 0 && Math.abs(prevCum - 0.5) < 1e-9) {
+        return (pairs[i - 1].v + pairs[i].v) / 2;
+      }
+      return pairs[i].v;
+    }
+  }
+  return pairs[pairs.length - 1].v;
+}
+
+export function weightedMeanAndVariance(values, weights, defaultVariance = 10.24) {
+  const n = values.length;
+  if (n === 0) return { mean: null, variance: defaultVariance, sd: Math.sqrt(defaultVariance) };
+  if (n === 1) return { mean: values[0], variance: defaultVariance, sd: Math.sqrt(defaultVariance) };
+  const mean = values.reduce((acc, v, i) => acc + v * weights[i], 0);
+  const v2 = weights.reduce((acc, w) => acc + w * w, 0);
+  const sqDiffSum = values.reduce((acc, v, i) => acc + weights[i] * ((v - mean) ** 2), 0);
+  const denom = 1 - v2;
+  const variance = denom > 1e-6 ? sqDiffSum / denom : sqDiffSum;
+  return { mean, variance, sd: Math.sqrt(Math.max(0, variance)) };
+}
+
+// Acklam inverse standard normal CDF (accurate ~1e-9, zero dependencies)
+export function normalQuantile(p) {
+  if (p <= 0) return -6;
+  if (p >= 1) return 6;
+  if (p === 0.5) return 0;
+
+  const a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00];
+  const b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01];
+  const c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00];
+  const d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00];
+
+  const pLow = 0.02425;
+  const pHigh = 1 - pLow;
+  if (p < pLow) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+      ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+  }
+  if (p <= pHigh) {
+    const q = p - 0.5;
+    const r = q * q;
+    return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) /
+      (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+  }
+  const q = Math.sqrt(-2 * Math.log(1 - p));
+  return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) /
+    ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+}
+
+export function shiftedLogNormalQuantile(mean, variance, p, shift = 12) {
+  const shiftedMean = Math.max(1.0, mean - shift);
+  const v = Math.max(0.25, variance);
+  const sigma2 = Math.log(1 + (v / (shiftedMean * shiftedMean)));
+  const sigma = Math.sqrt(sigma2);
+  const mu = Math.log(shiftedMean) - 0.5 * sigma2;
+  return shift + Math.exp(mu + normalQuantile(p) * sigma);
+}
+
+export function weightedEmpiricalQuantile(values, weights, p) {
+  if (!Array.isArray(values) || values.length === 0) return null;
+  if (values.length === 1) return values[0];
+  const pairs = values
+    .map((v, i) => ({ v, w: weights[i] ?? 0 }))
+    .sort((a, b) => a.v - b.v);
+  const points = [];
+  let cum = 0;
+  for (const pair of pairs) {
+    const mid = cum + (0.5 * pair.w);
+    points.push({ q: mid, v: pair.v });
+    cum += pair.w;
+  }
+  if (p <= points[0].q) return points[0].v;
+  const last = points[points.length - 1];
+  if (p >= last.q) return last.v;
+  for (let i = 1; i < points.length; i++) {
+    if (p <= points[i].q) {
+      const span = points[i].q - points[i - 1].q;
+      if (span <= 1e-9) return points[i].v;
+      const alpha = (p - points[i - 1].q) / span;
+      return points[i - 1].v + alpha * (points[i].v - points[i - 1].v);
+    }
+  }
+  return last.v;
+}
+
+export function computeAsymmetricInterval({
+  pointDays,
+  mean,
+  predictiveVar,
+  values = [],
+  weights = [],
+  minShift = 12,
+  qLow = DEFAULT_QUANTILE_LOW,
+  qHigh = DEFAULT_QUANTILE_HIGH,
+  minHalfWidth = 2,
+  empiricalThreshold = EMPIRICAL_QUANTILE_MIN_N,
+  padding = 0,
+  forceParametric = false,
+}) {
+  const useEmpirical = !forceParametric && Array.isArray(values) && values.length >= empiricalThreshold;
+  let rawLow;
+  let rawHigh;
+  let method;
+  if (useEmpirical) {
+    rawLow = weightedEmpiricalQuantile(values, weights, qLow);
+    rawHigh = weightedEmpiricalQuantile(values, weights, qHigh);
+    method = 'weighted_empirical';
+  } else {
+    rawLow = shiftedLogNormalQuantile(mean, predictiveVar, qLow, minShift);
+    rawHigh = shiftedLogNormalQuantile(mean, predictiveVar, qHigh, minShift);
+    method = 'shifted_log_normal';
+  }
+
+  let lowerDays = Math.round(rawLow) - padding;
+  let upperDays = Math.round(rawHigh) + padding;
+
+  if (lowerDays > pointDays - minHalfWidth) {
+    lowerDays = pointDays - minHalfWidth;
+  }
+  if (upperDays < pointDays + minHalfWidth) {
+    upperDays = pointDays + minHalfWidth;
+  }
+  return {
+    lowerDays,
+    upperDays,
+    lowerOffset: Math.max(0, pointDays - lowerDays),
+    upperOffset: Math.max(0, upperDays - pointDays),
+    method,
+    rawLow,
+    rawHigh,
+  };
+}
+
 export function computeCycleStats(periodsInput, options = {}) {
   const {
     isTeen = false,
     mode = 'tracking',
-    maxCyclesToUse = 6,
+    ageGroup = null,
+    halfLifeCycles = DEFAULT_HALF_LIFE_CYCLES,
     maxValidLength = 90,
-    userTypicalLength = 28,
+    userTypicalLength = undefined,
     periodFrequency = null,
+    lutealVariance = DEFAULT_LUTEAL_VARIANCE,
   } = options;
 
   const normalized = normalizePeriods(periodsInput);
@@ -219,88 +425,156 @@ export function computeCycleStats(periodsInput, options = {}) {
   }
 
   const totalCycleCount = rawLengths.length;
-  const recentValid = validLengths.slice(-maxCyclesToUse);
-  const n = recentValid.length;
+  const n = validLengths.length;
+  const groupPrior = resolveGroupPrior({ isTeen, mode, ageGroup });
 
-  const prior = userTypicalLength && userTypicalLength >= 20 && userTypicalLength <= 60
-    ? userTypicalLength
-    : null;
+  const explicitPrior =
+    userTypicalLength != null && userTypicalLength >= 20 && userTypicalLength <= 60
+      ? Number(userTypicalLength)
+      : null;
 
-  let typical = prior || 28.0;
-  let median = null;
-  let mean = null;
-  let minLength = null;
-  let maxLength = null;
-  let spread = 5.0;
+  // Preserve explicit irregular/null behavior:
+  // - periodFrequency === 'irregular' never shrinks toward a fixed number
+  // - direct calls passing explicit userTypicalLength: null (without teen/perimenopause/ageGroup/regular) disable shrinkage
+  const passedExplicitNullWithoutGroup =
+    Object.prototype.hasOwnProperty.call(options, 'userTypicalLength') &&
+    options.userTypicalLength === null &&
+    !ageGroup &&
+    !isTeen &&
+    mode === 'tracking' &&
+    periodFrequency !== 'regular';
+  const disablePriorShrinkage = periodFrequency === 'irregular' || passedExplicitNullWithoutGroup;
+
   let recentMean = null;
   let earlierMean = null;
   let trendDelta = 0;
   let patternShiftDetected = false;
 
-  if (n === 0) {
-    typical = prior || 28.0;
-    spread = 5.0;
-  } else {
-    const dripStats = getCycleLengthStats(recentValid);
-    mean = dripStats.mean;
-    median = dripStats.median;
-    minLength = dripStats.minimum;
-    maxLength = dripStats.maximum;
-
-    if (n === 1) {
-      typical = prior != null ? (0.5 * recentValid[0]) + (0.5 * prior) : recentValid[0];
-      spread = 4.0;
-    } else if (n === 2) {
-      typical = prior != null ? (0.7 * mean) + (0.3 * prior) : mean;
-      spread = Math.max(2.0, Math.abs(recentValid[0] - recentValid[1]) / 2);
-    } else {
-      typical = median;
-      spread = dripStats.stdDeviation ?? 0;
-
-      if (n >= 4) {
-        const recentSlice = recentValid.slice(-2);
-        const earlierSlice = recentValid.slice(0, n - 2);
-        recentMean = Math.round((recentSlice.reduce((a, b) => a + b, 0) / recentSlice.length) * 10) / 10;
-        earlierMean = Math.round((earlierSlice.reduce((a, b) => a + b, 0) / earlierSlice.length) * 10) / 10;
-        trendDelta = Math.round((recentMean - earlierMean) * 10) / 10;
-        // Require a sustained shift across BOTH recent cycles in the same direction (not a single outlier)
-        const sustainedLonger = Math.min(...recentSlice) > earlierMean + 3;
-        const sustainedShorter = Math.max(...recentSlice) < earlierMean - 3;
-        if (Math.abs(trendDelta) >= 6 && (sustainedLonger || sustainedShorter)) {
-          patternShiftDetected = true;
-          typical = Math.round(((0.6 * median) + (0.4 * recentMean)) * 10) / 10;
-        }
-      }
+  if (n >= 4) {
+    const recentSlice = validLengths.slice(-2);
+    const earlierSlice = validLengths.slice(0, n - 2);
+    recentMean = Math.round((recentSlice.reduce((a, b) => a + b, 0) / recentSlice.length) * 10) / 10;
+    earlierMean = Math.round((earlierSlice.reduce((a, b) => a + b, 0) / earlierSlice.length) * 10) / 10;
+    trendDelta = Math.round((recentMean - earlierMean) * 10) / 10;
+    const sustainedLonger = Math.min(...recentSlice) > earlierMean + 3;
+    const sustainedShorter = Math.max(...recentSlice) < earlierMean - 3;
+    if (Math.abs(trendDelta) >= 6 && (sustainedLonger || sustainedShorter)) {
+      patternShiftDetected = true;
     }
   }
 
-  const isPerimenopause = mode === 'perimenopause';
-  const normMin = isTeen || isPerimenopause ? 21 : 24;
-  const normMax = isPerimenopause ? 60 : (isTeen ? 45 : 38);
+  const effectiveHalfLife = patternShiftDetected ? Math.min(2, halfLifeCycles / 2) : halfLifeCycles;
+  const { weights, effectiveSampleSize } = computeExponentialWeights(n, effectiveHalfLife);
 
-  // Separate user-reported irregularity from statistically inferred irregularity
+  const priorMean = explicitPrior ?? groupPrior.mean;
+  const priorVar = groupPrior.priorSd ** 2;
+  const defaultObsVar = groupPrior.defaultObsSd ** 2;
+
+  let typical = explicitPrior ?? groupPrior.mean;
+  let median = null;
+  let mean = null;
+  let weightedMean = null;
+  let minLength = null;
+  let maxLength = null;
+  let spread = 5.0;
+  let weightedVariance = defaultObsVar;
+  let predictiveVar = priorVar;
+  let posteriorSd = groupPrior.priorSd;
+
+  if (n === 0) {
+    const coldPriorSd = explicitPrior != null && periodFrequency !== 'irregular' ? 2.4 : groupPrior.priorSd;
+    typical = explicitPrior ?? (isTeen ? 31 : mode === 'perimenopause' ? 33 : 28);
+    spread = periodFrequency === 'irregular' ? 7.0 : 5.0;
+    posteriorSd = coldPriorSd;
+    predictiveVar = periodFrequency === 'irregular' ? 49.0 : (coldPriorSd ** 2);
+  } else {
+    const dripStats = getCycleLengthStats(validLengths);
+    mean = dripStats.mean;
+    minLength = dripStats.minimum;
+    maxLength = dripStats.maximum;
+
+    const weightedStats = weightedMeanAndVariance(validLengths, weights, defaultObsVar);
+    weightedMean = Math.round(weightedStats.mean * 100) / 100;
+    median = weightedMedian(validLengths, weights);
+
+    if (n === 1) {
+      weightedVariance = defaultObsVar;
+      spread = 4.0;
+      if (disablePriorShrinkage) {
+        typical = validLengths[0];
+        predictiveVar = defaultObsVar * 1.5;
+      } else {
+        const wPrior = defaultObsVar / priorVar; // = 1.0 when priorSd === defaultObsSd
+        typical = ((wPrior * priorMean) + (effectiveSampleSize * weightedStats.mean)) / (wPrior + effectiveSampleSize);
+        const postMeanVar = (defaultObsVar * priorVar) / (defaultObsVar + priorVar);
+        predictiveVar = postMeanVar + defaultObsVar;
+      }
+    } else {
+      weightedVariance = weightedStats.variance;
+      spread = Math.round(weightedStats.sd * 100) / 100;
+
+      // Empirical-Bayes variance pooling with nu_0 = 3 prior degrees of freedom
+      const nu0 = 3;
+      const pooledObsVar =
+        ((nu0 * defaultObsVar) + (Math.max(0, effectiveSampleSize - 1) * weightedVariance)) /
+        (nu0 + Math.max(0, effectiveSampleSize - 1));
+
+      if (disablePriorShrinkage) {
+        typical = n === 2 ? mean : median;
+        predictiveVar = Math.max(pooledObsVar, weightedVariance) * (1 + (1 / Math.max(1, effectiveSampleSize)));
+      } else {
+        const wPrior = pooledObsVar / priorVar;
+        const postWeightSum = wPrior + effectiveSampleSize;
+        typical = ((wPrior * priorMean) + (effectiveSampleSize * weightedStats.mean)) / postWeightSum;
+        const postMeanVar = pooledObsVar / postWeightSum;
+        predictiveVar = pooledObsVar + postMeanVar;
+      }
+    }
+    typical = Math.round(typical * 10) / 10;
+    posteriorSd = Math.round(Math.sqrt(Math.max(0.25, predictiveVar)) * 100) / 100;
+  }
+
+  if (patternShiftDetected) {
+    predictiveVar += 9.0; // additional variance uncertainty under recent pattern shift
+  }
+
+  const normMin = groupPrior.normMin;
+  const normMax = groupPrior.normMax;
+
   const userReportedIrregular = periodFrequency === 'irregular';
   let statisticallyIrregular = false;
   let regularityNote = null;
 
   if (n >= 3) {
-    const outsideNorm = recentValid.filter((x) => x < normMin || x > normMax).length;
+    const outsideNorm = validLengths.filter((x) => x < normMin || x > normMax).length;
     if (spread > 7.0 || outsideNorm > n / 2) {
       statisticallyIrregular = true;
-      regularityNote = isPerimenopause
+      regularityNote = mode === 'perimenopause'
         ? `Your recent cycles vary (±${Math.round(spread)} days), which is common during perimenopause. Tracking helps spot long-term shifts.`
         : `Your cycles show higher variability (±${Math.round(spread)} days) or fall outside the typical ${normMin}–${normMax} day range. Discussing your pattern with a healthcare provider can be helpful.`;
     }
   } else if (userReportedIrregular) {
     spread = n === 2 ? Math.max(7.0, spread) : 7.0;
+    predictiveVar = Math.max(predictiveVar, 49.0);
     regularityNote = 'Your cycles are marked as irregular or variable, so predictions use a wider range.';
   } else if (n > 0) {
-    if (recentValid.some((x) => x < normMin || x > normMax)) {
+    if (validLengths.some((x) => x < normMin || x > normMax)) {
       regularityNote = `Some cycle lengths fall outside the typical ${normMin}–${normMax} day range.`;
     }
   }
 
   const isRegular = !userReportedIrregular && !statisticallyIrregular;
+
+  const safeLutealVar = Math.max(0.5, Number(lutealVariance) || DEFAULT_LUTEAL_VARIANCE);
+  const follicularVar = Math.max(safeLutealVar, predictiveVar - safeLutealVar);
+  const varianceModel = {
+    totalVar: Math.round(predictiveVar * 100) / 100,
+    follicularVar: Math.round(follicularVar * 100) / 100,
+    lutealVar: Math.round(safeLutealVar * 100) / 100,
+    totalSd: Math.round(Math.sqrt(predictiveVar) * 100) / 100,
+    follicularSd: Math.round(Math.sqrt(follicularVar) * 100) / 100,
+    lutealSd: Math.round(Math.sqrt(safeLutealVar) * 100) / 100,
+  };
 
   return {
     lastStart,
@@ -308,13 +582,23 @@ export function computeCycleStats(periodsInput, options = {}) {
     recordedPeriodsCount: normalized.length,
     validCycleCount: n,
     totalCycleCount,
-    cycleLengths: recentValid,
+    cycleLengths: validLengths,
+    weights,
+    effectiveSampleSize: Math.round(effectiveSampleSize * 100) / 100,
+    halfLifeCycles: effectiveHalfLife,
+    priorGroup: groupPrior.group,
+    priorMean,
+    priorSd: groupPrior.priorSd,
+    posteriorSd,
     typicalLength: typical,
     medianLength: median,
     meanLength: mean,
+    weightedMean,
     minLength,
     maxLength,
     spread,
+    predictiveVar,
+    varianceModel,
     recentMean,
     earlierMean,
     trendDelta,
@@ -386,12 +670,12 @@ function buildConfidenceAssessment(stats, hasApproximate) {
 
   const summaryFa =
     n === 0
-      ? 'برآورد اولیه بر اساس یک تاریخ شروع ثبت‌شده (تخمین آماری کالیبره‌شده نیست).'
+      ? 'تخمین heuristic اولیه بر اساس یک تاریخ شروع ثبت‌شده (کالیبره‌شده نیست).'
       : n < 3
-        ? `برآورد اولیه بر اساس ${n} چرخه کامل (با ثبت دوره‌های بیشتر دقیق‌تر می‌شود).`
+        ? `تخمین heuristic بر اساس ${n} چرخه کامل (با ثبت دوره‌های بیشتر دقیق‌تر می‌شود).`
         : shifted
-          ? `برآورد بر اساس ${n} چرخه همراه با تغییر پایدار اخیر حدود ${Math.abs(stats.trendDelta)} روز.`
-          : `برآورد بر اساس ${n} چرخه ثبت‌شده (نوسان ±${Math.round(spread)} روز؛ جایگزین ارزیابی بالینی نیست).`;
+          ? `تخمین heuristic بر اساس ${n} چرخه همراه با تغییر پایدار اخیر حدود ${Math.abs(stats.trendDelta)} روز.`
+          : `تخمین heuristic بر اساس ${n} چرخه ثبت‌شده (نوسان ±${Math.round(spread)} روز؛ جایگزین ارزیابی بالینی نیست).`;
 
   return {
     confidence,
@@ -678,6 +962,13 @@ export function predictCycle(periodsInput, options = {}) {
     isTeen = false,
     isPregnant = false,
     mode = 'tracking',
+    ageGroup = null,
+    halfLifeCycles = DEFAULT_HALF_LIFE_CYCLES,
+    quantileLow = DEFAULT_QUANTILE_LOW,
+    quantileHigh = DEFAULT_QUANTILE_HIGH,
+    intervalPadding = 0,
+    ovulationPadding = 0,
+    lutealVariance = DEFAULT_LUTEAL_VARIANCE,
     contraceptionType = null,
     hormonalContraception = undefined,
     postpartum = false,
@@ -726,12 +1017,18 @@ export function predictCycle(periodsInput, options = {}) {
     throw new Error('At least one period start date is required');
   }
 
-  const stats = computeCycleStats(normalized, {
+  const statsOpts = {
     isTeen,
     mode,
-    userTypicalLength,
+    ageGroup,
+    halfLifeCycles,
     periodFrequency,
-  });
+    lutealVariance,
+  };
+  if (userTypicalLength != null) {
+    statsOpts.userTypicalLength = userTypicalLength;
+  }
+  const stats = computeCycleStats(normalized, statsOpts);
 
   const n = stats.validCycleCount;
   const lastStart = stats.lastStart;
@@ -741,29 +1038,43 @@ export function predictCycle(periodsInput, options = {}) {
   let confidence = assessed.confidence;
   const confidenceFactors = {
     ...assessed.confidenceFactors,
+    isCalibratedProbability: false,
     isLowConfidenceFlag: Boolean(isBreastfeedingActive || isPcosActive),
   };
 
-  const baseSpread = n >= 3
-    ? stats.spread
-    : n === 2
-      ? Math.max(5.0, stats.spread, periodFrequency === 'irregular' ? 7.0 : 0)
-      : (periodFrequency === 'irregular' ? 7.0 : 5.0);
-  const shiftPadding = stats.patternShiftDetected ? 2.0 : 0;
-  let spreadDays = Math.max(2, Math.round(baseSpread + shiftPadding));
+  const typicalDays = Math.max(15, Math.round(stats.typicalLength));
+  const nextPeriodPoint = addDays(lastStart, typicalDays);
+
+  const periodInterval = computeAsymmetricInterval({
+    pointDays: typicalDays,
+    mean: stats.typicalLength,
+    predictiveVar: stats.predictiveVar,
+    values: stats.cycleLengths,
+    weights: stats.weights,
+    minShift: 12,
+    qLow: quantileLow,
+    qHigh: quantileHigh,
+    minHalfWidth: periodFrequency === 'irregular' ? 4 : 2,
+    empiricalThreshold: EMPIRICAL_QUANTILE_MIN_N,
+    padding: intervalPadding + (hasApproximate ? 1 : 0),
+    forceParametric: stats.patternShiftDetected,
+  });
+
+  let periodLowerDays = periodInterval.lowerDays;
+  let periodUpperDays = periodInterval.upperDays;
   if (isBreastfeedingActive || isPcosActive) {
-    spreadDays = Math.max(spreadDays + 3, 7);
+    const curLower = typicalDays - periodLowerDays;
+    const curUpper = periodUpperDays - typicalDays;
+    periodLowerDays = typicalDays - Math.max(curLower + 3, 7);
+    periodUpperDays = typicalDays + Math.max(curUpper + 3, 7);
     confidence = n === 0 ? 'very low' : 'low';
   }
   if (isHormonal || isPostpartumActive || isPregnantActive) {
     confidence = 'very low';
   }
 
-  const typicalDays = Math.round(stats.typicalLength);
-  const nextPeriodPoint = addDays(lastStart, typicalDays);
-
-  let nextPeriodStart = addDays(nextPeriodPoint, -spreadDays);
-  let nextPeriodEnd = addDays(nextPeriodPoint, spreadDays);
+  let nextPeriodStart = addDays(lastStart, periodLowerDays);
+  let nextPeriodEnd = addDays(lastStart, periodUpperDays);
 
   if (nextPeriodStart.getTime() <= lastStart.getTime()) {
     nextPeriodStart = addDays(lastStart, 1);
@@ -775,17 +1086,32 @@ export function predictCycle(periodsInput, options = {}) {
   let ovulationRange = null;
   let ovulationPoint = null;
   let fertileRange = null;
+  let ovulationInterval = null;
 
   if (!suppressOvulationAndFertility) {
-    // Ovulation prediction counted backwards from nextPeriodPoint
-    ovulationPoint = addDays(nextPeriodPoint, -lutealDays);
-    const maxLutealSpread = Math.max(2, Math.floor((lutealDays - 2) / 2));
-    const ovulationSpread = n >= 3
-      ? Math.max(2, Math.min(spreadDays, maxLutealSpread))
-      : Math.min(2, maxLutealSpread);
+    // Ovulation counted backwards from nextPeriodPoint; uncertainty derived from follicular variance (var_C - var_L)
+    const follicularPointDays = Math.max(5, typicalDays - lutealDays);
+    ovulationPoint = addDays(lastStart, follicularPointDays);
+    const follicularValues = stats.cycleLengths.map((len) => Math.max(5, len - lutealDays));
+    const follicularMean = Math.max(7, stats.typicalLength - lutealDays);
 
-    let ovStart = addDays(ovulationPoint, -ovulationSpread);
-    let ovEnd = addDays(ovulationPoint, ovulationSpread);
+    ovulationInterval = computeAsymmetricInterval({
+      pointDays: follicularPointDays,
+      mean: follicularMean,
+      predictiveVar: stats.varianceModel.follicularVar,
+      values: follicularValues,
+      weights: stats.weights,
+      minShift: 5,
+      qLow: quantileLow,
+      qHigh: quantileHigh,
+      minHalfWidth: 2,
+      empiricalThreshold: EMPIRICAL_QUANTILE_MIN_N,
+      padding: ovulationPadding,
+      forceParametric: stats.patternShiftDetected,
+    });
+
+    let ovStart = addDays(lastStart, ovulationInterval.lowerDays);
+    let ovEnd = addDays(lastStart, ovulationInterval.upperDays);
 
     // Invariant: ovulation strictly precedes next period range start
     const maxOvEnd = addDays(nextPeriodStart, -1);
@@ -805,6 +1131,8 @@ export function predictCycle(periodsInput, options = {}) {
     if (ovStart.getTime() > ovEnd.getTime()) {
       ovStart = ovEnd;
     }
+    if (ovulationPoint.getTime() > ovEnd.getTime()) ovulationPoint = ovEnd;
+    if (ovulationPoint.getTime() < ovStart.getTime()) ovulationPoint = ovStart;
     ovulationRange = { start: ovStart, end: ovEnd };
 
     // Fertile window: (ovulation.start - 5 days) to (ovulation.end + 1 day)
@@ -907,6 +1235,15 @@ export function predictCycle(periodsInput, options = {}) {
     predictedMenses,
     isCalendarEstimateOnly: !(symptoThermal?.available && symptoThermal?.ovulationConfirmed),
     isSuppressed: suppressOvulationAndFertility,
+    periodIntervalMethod: periodInterval.method,
+    ovulationIntervalMethod: ovulationInterval ? ovulationInterval.method : null,
+    quantiles: { low: quantileLow, high: quantileHigh },
+    ovulationSpreadDays: ovulationRange && ovulationPoint
+      ? {
+          lower: diffDays(ovulationRange.start, ovulationPoint),
+          upper: diffDays(ovulationPoint, ovulationRange.end),
+        }
+      : null,
   };
 
   const result = {
