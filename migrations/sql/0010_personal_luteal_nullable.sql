@@ -3,6 +3,8 @@
 -- and reset untouched default values (14) to NULL so personal inferred luteal phase can apply.
 -- Uses SQLite table rebuild because SQLite does not support ALTER COLUMN DROP DEFAULT.
 
+BEGIN;
+
 CREATE TABLE users_new (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   tg_id INTEGER UNIQUE NOT NULL,
@@ -71,3 +73,5 @@ FROM users;
 DROP TABLE users;
 ALTER TABLE users_new RENAME TO users;
 CREATE INDEX IF NOT EXISTS idx_users_tg_id ON users(tg_id);
+
+COMMIT;
