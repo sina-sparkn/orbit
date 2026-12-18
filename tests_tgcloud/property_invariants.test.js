@@ -190,7 +190,7 @@ test('Property invariants — low is NEVER returned under prohibited conditions'
   const lhDate = formatISODate(addDays(lastStart, 1));
   const lhLogs = [{ logDate: lhDate, lhResult: 'positive' }];
   const calOnlyPred = predictCycle(reg7, { today: lhDate });
-  assert.equal(calOnlyPred.fertilityLevel, 'low', 'Baseline calendar-only day 2 must be low');
+  assert.equal(calOnlyPred.fertilityLevel, 'uncertain', 'Calendar-only day 2 must be uncertain (never low)');
   for (const offset of [0, 1, 2]) {
     const checkDate = formatISODate(addDays(lhDate, offset));
     const directAssess = assessDailyFertility(calOnlyPred, checkDate, { dailyLogs: lhLogs });

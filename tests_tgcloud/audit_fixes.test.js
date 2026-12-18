@@ -102,13 +102,16 @@ test('A3 — calendar-only low requires n >= 6 exact cycles while confirmed symp
   assert.equal(pred5.fertilityLevel, 'uncertain');
   assert.equal(pred5.fertilityAssessment.reasonKey, 'insufficient_data');
 
-  // n = 6 (7 periods): calendar-only day 2 => low (consistent 28d cycles, no signs)
+  // n = 6 (7 periods): calendar-only day 2 => NEVER low (early_cycle_regular removed)
   const p6 = makeRegularPeriods(7, '2026-01-01', 28);
   const d2_6 = formatISODate(addDays(p6[p6.length - 1].startDate, 1));
   const pred6 = predictCycle(p6, { today: d2_6 });
   assert.equal(pred6.stats.validCycleCount, 6);
-  assert.equal(pred6.fertilityLevel, 'low');
-  assert.equal(pred6.fertilityAssessment.reasonKey, 'early_cycle_regular');
+  assert.equal(pred6.fertilityLevel, 'uncertain');
+  assert.equal(pred6.fertilityAssessment.reasonKey, 'calendar_only_early');
+  for (let d = 0; d < 28; d++) {
+    assert.notEqual(assessDailyFertility(pred6, addDays(p6[p6.length - 1].startDate, d)).level, 'low');
+  }
 
   // Confirmed sympto post-ovulatory at n = 3 keeps existing rule (low allowed after confirmed shift)
   const lastStart3 = p3[p3.length - 1].startDate;

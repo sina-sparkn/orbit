@@ -1053,11 +1053,13 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
   }
 
   // 5. Regular history (n >= 3 exact, regular, no PCOS, not late)
-  // Calendar-only early-cycle 'low' requires >= 6 valid exact cycles;
-  // confirmed symptothermal post-ovulatory 'low' keeps the existing n >= 3 rule.
-  const CALENDAR_LOW_MIN_N = 6;
+  // Calendar-only tracking NEVER returns 'low'; 'low' is strictly reserved for
+  // Sensiplan-confirmed post-ovulatory days below.
   if (tMs < fStart.getTime()) {
-    if ((stats.validCycleCount || 0) < CALENDAR_LOW_MIN_N) {
+    const cycleDay = diffDays(prediction.lastStart, targetD) + 1;
+    const minObserved = stats.minLength || 28;
+    const earlyDays = minObserved >= 25 ? Math.min(4, Math.max(0, minObserved - 22)) : 0;
+    if ((stats.validCycleCount || 0) < 6) {
       return mk(
         'uncertain',
         'insufficient_data',
@@ -1065,15 +1067,12 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
         'کمتر از ۶ چرخه کامل دقیق ثبت شده است؛ بنابراین برآورد تقویمی در این روز نامطمئن می‌ماند.',
       );
     }
-    const cycleDay = diffDays(prediction.lastStart, targetD) + 1;
-    const minObserved = stats.minLength || 28;
-    const safeEarlyDays = minObserved >= 25 ? Math.min(4, Math.max(0, minObserved - 22)) : 0;
-    if (cycleDay >= 1 && cycleDay <= safeEarlyDays) {
+    if (cycleDay >= 1 && cycleDay <= earlyDays) {
       return mk(
-        'low',
-        'early_cycle_regular',
-        'Early cycle day with consistent >=25d history (6+ cycles) and no fertile signs logged; still not guaranteed contraception.',
-        'روزهای ابتدایی چرخه با سابقه منظم (۶+ چرخه) و بدون علائم بارور؛ با این حال روش پیشگیری قطعی نیست.',
+        'uncertain',
+        'calendar_only_early',
+        'Calendar-only tracking cannot confirm low fertility, even in early cycle days (not contraception).',
+        'پایش صرفاً تقویمی نمی‌تونه باروری پایین رو تأیید کنه، حتی در روزهای اول چرخه (روش پیشگیری نیست).',
       );
     }
     return mk(

@@ -230,7 +230,7 @@ export const PHASE_INFO_COPY = {
     },
     menstrual: {
       title: 'Menstrual Phase',
-      fertility: 'Lower early on',
+      fertility: 'Uncertain (calendar only)',
       tip: 'Rest when needed, stay hydrated, and use gentle warmth if cramps appear.',
       happening: 'Your uterine lining is shedding and hormone levels are at their baseline.',
       energy: 'Energy is often lower early on and gradually steadies toward the end of bleeding.',
@@ -281,7 +281,7 @@ export const PHASE_INFO_COPY = {
     },
     menstrual: {
       title: 'فاز قاعدگی',
-      fertility: 'کمتر در روزهای اول',
+      fertility: 'نامطمئن (فقط تقویمی)',
       tip: 'در صورت نیاز استراحت کن، آب کافی بنوش و برای دل‌درد از گرمای ملایم کمک بگیر.',
       happening: 'دیواره رحم در حال ریزش است و سطح هورمون‌ها در پایین‌ترین میزان چرخه قرار دارد.',
       energy: 'انرژی معمولاً در روزهای اول کمتر است و به‌تدریج متعادل‌تر می‌شود.',

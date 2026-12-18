@@ -262,7 +262,7 @@ test('Stage 1 Safety — Uncertain, insufficient, irregular, PCOS, shifted, late
   assert.equal(regular3Early.fertilityLevel, 'uncertain');
 
   const regularEarly = predictCycle(REGULAR_7_PERIODS, { today: '2026-10-25' });
-  assert.equal(regularEarly.fertilityLevel, 'low'); // Day 2 of 6 consistent 28d cycles, no fertile signs
+  assert.equal(regularEarly.fertilityLevel, 'uncertain'); // Calendar-only NEVER returns 'low'
 
   const fertileMucusOnDay2 = predictCycle(REGULAR_7_PERIODS, {
     today: '2026-10-25',
@@ -276,12 +276,12 @@ test('Stage 1 Safety — Uncertain, insufficient, irregular, PCOS, shifted, late
   });
   assert.equal(positiveLhOnDay2.fertilityLevel, 'high');
 
-  // 6. Regular cycle (n >= 6) shows distinct non-binary spectrum: low -> medium -> high -> uncertain (unconfirmed luteal)
+  // 6. Calendar-only cycle (n >= 6) shows uncertain -> medium -> high -> uncertain (NEVER 'low')
   const seenLevels = new Set();
   for (let d = 0; d < 28; d++) {
     seenLevels.add(assessDailyFertility(regularEarly, addDays('2026-10-24', d)).level);
   }
-  assert(seenLevels.has('low'));
+  assert(!seenLevels.has('low'));
   assert(seenLevels.has('medium'));
   assert(seenLevels.has('high'));
   assert(seenLevels.has('uncertain'));
