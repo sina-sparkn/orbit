@@ -481,7 +481,7 @@ export const COPY = {
   fa: {
     get welcomeBanner() {
       return (
-        `${ce('bloom')} <b>به Orbit خوش آمدید</b> ${ce('bloom')}\n` +
+        `\u2800\u2800\u2800\u2800\u2800\u2800\u2800\u2067${ce('bloom')} <b>به Orbit خوش آمدید</b> ${ce('bloom')}\u2069\n` +
         `<i>همراه شما برای شناخت چرخه قاعدگیتون</i>\n` +
         `${CARD_DIVIDER}\n` +
         `${ce('partner')} آیا از Orbit برای خودتان استفاده می‌کنید، یا کد اشتراک پارتنر دارید؟ \n` 
