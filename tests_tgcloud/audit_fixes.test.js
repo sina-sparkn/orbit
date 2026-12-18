@@ -8,6 +8,7 @@ import {
   addDays,
   formatISODate,
 } from '../tgcloud/lib/cycle.js';
+import { COPY } from '../tgcloud/lib/strings.js';
 
 function makeRegularPeriods(count, startIso = '2026-01-01', len = 28) {
   const out = [];
@@ -180,4 +181,14 @@ test('B2 — confirmedOv and extractPersonalLutealLengths share the exact FHM-1 
   const predManual = predictCycle(periods, { today: evalToday, dailyLogs: logs, lutealDays: 14 });
   assert.equal(formatISODate(predManual.nextPeriodPoint), '2026-04-19');
   assert.equal(formatISODate(predManual.ovulationPoint), '2026-04-05');
+});
+
+test('B4 — Persian welcomeBanner matches English privacy parity, formal register, and has no U+2800 padding', () => {
+  const en = COPY.en.welcomeBanner;
+  const fa = COPY.fa.welcomeBanner;
+  assert(!fa.includes('\u2800'), 'Must not contain Braille space padding hack');
+  assert(!fa.includes('قاعدگیتون'), 'Must use formal register instead of colloquial قاعدگیتون');
+  assert(en.includes('not end-to-end encrypted') && fa.includes('رمزنگاری سرتاسری نیستند'));
+  assert(en.includes('export or erase') && fa.includes('خروجی بگیرید یا پاک کنید'));
+  assert(en.includes('GPS') && fa.includes('GPS'));
 });
