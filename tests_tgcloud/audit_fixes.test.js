@@ -5,6 +5,7 @@ import {
   predictCycle,
   assessDailyFertility,
   evaluateSymptoThermalForUser,
+  extractPersonalLutealLengths,
   isPredictionSuppressed,
   getPredictionSuppression,
   addDays,
@@ -396,5 +397,16 @@ test('Item 6 (C1-a) — edit, delete, and insert-between recompute gap_status an
     assert.equal((await getUserPeriods(1)).find((p) => p.id === pGap.id).gapStatus, null);
   } finally {
     Object.assign(db, origDb);
+  }
+});
+
+test('Item 7 (C1-b) — extractPersonalLutealLengths excludes missed_confirmed, pending, and unknown gaps', () => {
+  const logs = makeConfirmedSymptoCycleLogs('2025-02-26', 41, 56);
+  for (const status of ['pending', 'unknown', 'missed_confirmed']) {
+    const ps = [
+      { id: 1, startDate: '2025-02-26', isApproximate: false },
+      { id: 2, startDate: '2025-04-23', isApproximate: false, gapStatus: status },
+    ];
+    assert.deepEqual(extractPersonalLutealLengths(ps, logs), [], `gapStatus=${status} must be excluded`);
   }
 });

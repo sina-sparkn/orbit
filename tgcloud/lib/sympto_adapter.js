@@ -359,7 +359,11 @@ export function extractPersonalLutealLengths(
     const curr = sortedPeriods[i];
     const next = sortedPeriods[i + 1];
     if (curr.isApproximate || next.isApproximate) continue;
-    if (next.gapStatus === 'pending' || next.gapStatus === 'unknown') continue;
+    if (
+      next.gapStatus === 'pending' ||
+      next.gapStatus === 'unknown' ||
+      next.gapStatus === 'missed_confirmed'
+    ) continue;
 
     const currDt = parseStrictISODate(curr.startDate);
     const nextDt = parseStrictISODate(next.startDate);
