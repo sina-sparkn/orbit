@@ -127,3 +127,27 @@ test('A3 — calendar-only low requires n >= 6 exact cycles while confirmed symp
   assert.equal(pred2Sympto.fertilityLevel, 'uncertain');
   assert.equal(pred2Sympto.fertilityAssessment.reasonKey, 'insufficient_data');
 });
+
+test('B1 — getCycleLengthStats and personal luteal shrinkage keep short luteals (e.g. [9, 13, 14]) in k, median, mean, and variance', () => {
+  // Reproduces the exact [9, 13, 14] doubt: no 10-90 filter or weighting drops 9
+  const periods = [
+    { id: 1, startDate: '2026-01-01', isApproximate: false },
+    { id: 2, startDate: '2026-01-24', isApproximate: false }, // 23d cycle: foll 14 + lut 9 = 23
+    { id: 3, startDate: '2026-02-20', isApproximate: false }, // 27d cycle: foll 14 + lut 13 = 27
+    { id: 4, startDate: '2026-03-20', isApproximate: false }, // 28d cycle: foll 14 + lut 14 = 28
+  ];
+  const logs = [
+    ...makeConfirmedSymptoCycleLogs('2026-01-01', 14, 23),
+    ...makeConfirmedSymptoCycleLogs('2026-01-24', 14, 27),
+    ...makeConfirmedSymptoCycleLogs('2026-02-20', 14, 28),
+  ];
+  const pred = predictCycle(periods, { today: '2026-03-25', dailyLogs: logs });
+  const pl = pred.estimates.personalLuteal;
+  assert.deepEqual(pl.values, [9, 13, 14]);
+  assert.equal(pl.sampleCount, 3);
+  assert.equal(pl.rawMedian, 13);
+  // Unrounded mean of [9, 13, 14] is 12; sampleVar = ((9-12)^2 + (13-12)^2 + (14-12)^2)/2 = 7
+  // pooledVar = (3*2.25 + 2*7)/5 = 4.15
+  assert.equal(pl.lutealVariance, 4.15);
+  assert.equal(pl.lutealSource, 'personal');
+});

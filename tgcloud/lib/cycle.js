@@ -1173,9 +1173,9 @@ export function predictCycle(periodsInput, options = {}) {
     const lStats = getCycleLengthStats(extractedLutealValues);
     const k = extractedLutealValues.length;
     const rawMedian = lStats.median;
-    const meanVal = lStats.mean;
+    const unroundedMean = extractedLutealValues.reduce((acc, v) => acc + v, 0) / k;
     const sampleVar = k >= 2
-      ? extractedLutealValues.reduce((acc, v) => acc + ((v - meanVal) ** 2), 0) / (k - 1)
+      ? extractedLutealValues.reduce((acc, v) => acc + ((v - unroundedMean) ** 2), 0) / (k - 1)
       : DEFAULT_LUTEAL_VARIANCE;
     const pooledVar = ((3 * DEFAULT_LUTEAL_VARIANCE) + ((k - 1) * sampleVar)) / (3 + (k - 1));
     const wPrior = Math.max(1.0, pooledVar / DEFAULT_LUTEAL_VARIANCE);
