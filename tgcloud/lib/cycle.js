@@ -917,6 +917,28 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
     );
   }
 
+  // 1b. Date outside the current predicted cycle bounds (before lastStart or on/after nextPeriodRange.start)
+  const lastStartD = parseISODate(formatISODate(prediction.lastStart));
+  const nextPeriodStartD = prediction.nextPeriodRange?.start
+    ? parseISODate(formatISODate(prediction.nextPeriodRange.start))
+    : null;
+  if (lastStartD && targetD.getTime() < lastStartD.getTime()) {
+    return mk(
+      'uncertain',
+      'before_current_cycle',
+      'This date is before the current logged cycle; fertility cannot be inferred from the current cycle estimate.',
+      'این تاریخ قبل از چرخه ثبت‌شده فعلی است؛ سطح باروری از تخمین چرخه فعلی قابل استنباط نیست.',
+    );
+  }
+  if (nextPeriodStartD && targetD.getTime() >= nextPeriodStartD.getTime()) {
+    return mk(
+      'uncertain',
+      'date_beyond_cycle',
+      'This date falls inside the next cycle window, where current-cycle tracking cannot rule out fertility.',
+      'این تاریخ در بازه چرخه بعدی قرار دارد و داده‌های چرخه فعلی نمی‌توانند باروری آن را رد کنند.',
+    );
+  }
+
   // 2. Active physiological biomarkers override calendar safety upward (never downward)
   if (signals.recentPositiveLh) {
     return mk(
@@ -1338,7 +1360,10 @@ export function predictCycle(periodsInput, options = {}) {
   let predictionSource = suppressOvulationAndFertility ? 'suppressed' : 'cycle_history';
 
   const symptoThermal = !suppressOvulationAndFertility && Array.isArray(dailyLogs) && dailyLogs.length > 0
-    ? evaluateSymptoThermalForUser(normalized, dailyLogs, formatISODate(todayUtc), { secondarySymptom })
+    ? evaluateSymptoThermalForUser(normalized, dailyLogs, formatISODate(todayUtc), {
+        secondarySymptom,
+        maxCycleEndDate: formatISODate(addDays(nextPeriodStart, -1)),
+      })
     : null;
 
   if (
@@ -1385,6 +1410,11 @@ export function predictCycle(periodsInput, options = {}) {
       if (fEnd.getTime() >= nextPeriodStart.getTime()) fEnd = addDays(nextPeriodStart, -1);
       if (fEnd.getTime() < fStart.getTime()) fEnd = fStart;
       fertileRange = { start: fStart, end: fEnd };
+
+      // Re-bound postOvulatory phaseKey against the recomputed cycle end (strictly before nextPeriodStart)
+      if (symptoThermal.phaseKey === 'postOvulatory' && todayUtc.getTime() >= nextPeriodStart.getTime()) {
+        symptoThermal.phaseKey = null;
+      }
 
       predictionSource = 'sympto_confirmed';
       if (!isPcosActive && !stats.userReportedIrregular && !stats.statisticallyIrregular) {

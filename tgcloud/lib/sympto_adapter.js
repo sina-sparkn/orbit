@@ -239,6 +239,7 @@ export function evaluateSymptoThermalForUser(
   const {
     secondarySymptom = 'mucus',
     excludeEarlierCycles = false,
+    maxCycleEndDate = null,
   } = options;
 
   const {
@@ -281,12 +282,25 @@ export function evaluateSymptoThermalForUser(
     return { available: false, ovulationConfirmed: false, status: null, phaseKey: null };
   }
 
+  const maxCycleEndIso = formatStrictISODate(maxCycleEndDate);
   let phaseKey = null;
   for (const name of ['preOvulatory', 'periOvulatory', 'postOvulatory']) {
     const phase = status.phases[name];
     if (!phase || !phase.start?.date) continue;
     const afterStart = targetIso >= phase.start.date;
-    const beforeEnd = phase.end?.date ? targetIso <= phase.end.date : true;
+    let beforeEnd = true;
+    if (phase.end?.date) {
+      beforeEnd = targetIso <= phase.end.date;
+    } else if (name === 'postOvulatory') {
+      if (maxCycleEndIso) {
+        beforeEnd = targetIso <= maxCycleEndIso;
+      } else if (status.temperatureShift?.firstHighMeasurementDay?.date) {
+        const fallbackEnd = addISODays(status.temperatureShift.firstHighMeasurementDay.date, 18);
+        beforeEnd = fallbackEnd ? targetIso <= fallbackEnd : false;
+      } else {
+        beforeEnd = false;
+      }
+    }
     if (afterStart && beforeEnd) {
       phaseKey = name;
       break;
