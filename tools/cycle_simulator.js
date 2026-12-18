@@ -172,8 +172,21 @@ export function runWalkForwardBacktest({
 } = {}) {
   const rng = mulberry32(seed);
   const byProfile = {};
+  const byN = {};
+  const eligibleRegularByN = {};
 
-  const overall = {
+  const bucketForN = (validN) => {
+    if (validN >= 12) return '12+';
+    if (validN >= 8) return '8';
+    if (validN >= 6) return '6';
+    if (validN >= 4) return '4';
+    if (validN === 3) return '3';
+    if (validN === 2) return '2';
+    return '0-1';
+  };
+
+  const makeAcc = (profile = null) => ({
+    ...(profile ? { profile } : {}),
     predictions: 0,
     periodAbsErrSum: 0,
     periodCovered: 0,
@@ -184,7 +197,9 @@ export function runWalkForwardBacktest({
     ovWidthSum: 0,
     fertileDaysEvaluated: 0,
     lowOnFertileDayCount: 0,
-  };
+  });
+
+  const overall = makeAcc();
 
   for (const profileName of profiles) {
     const acc = {
@@ -257,6 +272,21 @@ export function runWalkForwardBacktest({
         const pCov = trueNext >= predStartIso && trueNext <= predEndIso ? 1 : 0;
         const pWidth = diffDays(pred.nextPeriodRange.start, pred.nextPeriodRange.end) + 1;
 
+        const validN = pred.stats.validCycleCount;
+        const nBucket = bucketForN(validN);
+        if (!byN[nBucket]) byN[nBucket] = makeAcc();
+        const isEligibleRegular =
+          profileName === 'regular' &&
+          !pred.stats.patternShiftDetected &&
+          pred.stats.isRegular &&
+          !pred.confidenceFactors.hasApproximateData &&
+          !pred.safetyFlags.suppressOvulation &&
+          !pred.safetyFlags.isBreastfeeding &&
+          !pred.safetyFlags.isPcos;
+        if (isEligibleRegular && !eligibleRegularByN[nBucket]) {
+          eligibleRegularByN[nBucket] = makeAcc();
+        }
+
         acc.predictions++;
         acc.periodAbsErrSum += pErr;
         acc.periodCovered += pCov;
@@ -266,6 +296,17 @@ export function runWalkForwardBacktest({
         overall.periodAbsErrSum += pErr;
         overall.periodCovered += pCov;
         overall.periodWidthSum += pWidth;
+
+        byN[nBucket].predictions++;
+        byN[nBucket].periodAbsErrSum += pErr;
+        byN[nBucket].periodCovered += pCov;
+        byN[nBucket].periodWidthSum += pWidth;
+        if (isEligibleRegular) {
+          eligibleRegularByN[nBucket].predictions++;
+          eligibleRegularByN[nBucket].periodAbsErrSum += pErr;
+          eligibleRegularByN[nBucket].periodCovered += pCov;
+          eligibleRegularByN[nBucket].periodWidthSum += pWidth;
+        }
 
         if (!cyc.anovulatory && cyc.trueOvulationDate && pred.ovulationPoint && pred.ovulationRange) {
           const ovStartIso = formatISODate(pred.ovulationRange.start);
@@ -284,15 +325,30 @@ export function runWalkForwardBacktest({
           overall.ovCovered += ovCov;
           overall.ovWidthSum += ovWidth;
 
+          byN[nBucket].ovEvalCount++;
+          byN[nBucket].ovAbsErrSum += ovErr;
+          byN[nBucket].ovCovered += ovCov;
+          byN[nBucket].ovWidthSum += ovWidth;
+          if (isEligibleRegular) {
+            eligibleRegularByN[nBucket].ovEvalCount++;
+            eligibleRegularByN[nBucket].ovAbsErrSum += ovErr;
+            eligibleRegularByN[nBucket].ovCovered += ovCov;
+            eligibleRegularByN[nBucket].ovWidthSum += ovWidth;
+          }
+
           // Evaluate every day inside the ground-truth fertile window [trueOv - 5, trueOv + 1]
           for (let offset = -5; offset <= 1; offset++) {
             const checkDate = addDays(cyc.trueOvulationDate, offset);
             const fAssess = assessDailyFertility(pred, checkDate);
             acc.fertileDaysEvaluated++;
             overall.fertileDaysEvaluated++;
+            byN[nBucket].fertileDaysEvaluated++;
+            if (isEligibleRegular) eligibleRegularByN[nBucket].fertileDaysEvaluated++;
             if (fAssess.level === 'low') {
               acc.lowOnFertileDayCount++;
               overall.lowOnFertileDayCount++;
+              byN[nBucket].lowOnFertileDayCount++;
+              if (isEligibleRegular) eligibleRegularByN[nBucket].lowOnFertileDayCount++;
             }
           }
         }
@@ -302,12 +358,21 @@ export function runWalkForwardBacktest({
     byProfile[profileName] = finalizeMetrics(acc);
   }
 
+  const finalizedByN = {};
+  const finalizedEligibleRegularByN = {};
+  for (const key of ['2', '3', '4', '6', '8', '12+']) {
+    if (byN[key]) finalizedByN[key] = finalizeMetrics(byN[key]);
+    if (eligibleRegularByN[key]) finalizedEligibleRegularByN[key] = finalizeMetrics(eligibleRegularByN[key]);
+  }
+
   return {
     seed,
     nominalCoverage:
       (predictParams.quantileHigh ?? 0.90) - (predictParams.quantileLow ?? 0.10),
     overall: finalizeMetrics(overall),
     byProfile,
+    byN: finalizedByN,
+    eligibleRegularByN: finalizedEligibleRegularByN,
   };
 }
 

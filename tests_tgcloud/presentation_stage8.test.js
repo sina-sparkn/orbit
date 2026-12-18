@@ -38,14 +38,16 @@ function makeRegularPeriods(count, startIso = '2026-01-01', len = 28) {
 }
 
 test('Stage 8 Pure View Model — Interval % gating, 4-level fertility explanation, and error diff formatting', () => {
-  const regular4 = makeRegularPeriods(4, '2026-01-01', 28);
+  const regular7 = makeRegularPeriods(7, '2026-01-01', 28); // n = 6 exact cycles
   const calUser = { id: 1, tgId: 101, lang: 'en', predErrorDiffs: [3, 1, 2, 0] };
-  const calSummary = buildStatusSummaryModel(calUser, regular4, '2026-04-05');
+  const calSummary = buildStatusSummaryModel(calUser, regular7, '2026-06-22');
 
   assert.equal(calSummary.intervalCalibration.isCalibrated, true);
   assert.equal(calSummary.intervalCalibration.nominalCoverage, 80);
   assert(calSummary.intervalCalibration.labelEn.includes('80%'));
+  assert(calSummary.intervalCalibration.labelEn.includes('sim-based'));
   assert(calSummary.intervalCalibration.labelFa.includes('۸۰٪'));
+  assert(calSummary.intervalCalibration.labelFa.includes('شبیه‌سازی'));
   assert.deepEqual(calSummary.errorHistory.diffs, [1, 2, 0]);
   assert.equal(calSummary.errorHistory.textEn, '1, 2, 0d diff');
   assert.equal(calSummary.errorHistory.textFa, '۱، ۲، ۰ روز اختلاف');
@@ -53,23 +55,33 @@ test('Stage 8 Pure View Model — Interval % gating, 4-level fertility explanati
   assert(calSummary.fertility.explanationEn.length > 10);
   assert(calSummary.fertility.explanationFa.length > 10);
 
-  // Uncalibrated regimes (n=1 cold start, PCOS, irregular) MUST NOT display percentage
-  const singlePeriod = makeRegularPeriods(1, '2026-01-01', 28);
-  const uncalSummary = buildStatusSummaryModel(calUser, singlePeriod, '2026-01-10');
-  assert.equal(uncalSummary.intervalCalibration.isCalibrated, false);
-  assert.equal(uncalSummary.intervalCalibration.labelEn, 'Estimate');
-  assert.equal(uncalSummary.intervalCalibration.labelFa, 'تخمین');
-  assert(!uncalSummary.intervalCalibration.labelEn.includes('%'));
-  assert(!uncalSummary.intervalCalibration.labelFa.includes('٪'));
+  // Below n = 6 (including n = 0, 1, 3, 5) MUST NOT display percentage
+  for (const periodCount of [1, 2, 4, 6]) {
+    const p = makeRegularPeriods(periodCount, '2026-01-01', 28);
+    const s = buildStatusSummaryModel(calUser, p, formatISODate(addDays(p[p.length - 1].startDate, 5)));
+    assert.equal(s.intervalCalibration.isCalibrated, false, `periodCount=${periodCount}`);
+    assert.equal(s.intervalCalibration.labelEn, 'Estimate');
+    assert.equal(s.intervalCalibration.labelFa, 'تخمین');
+    assert(!s.intervalCalibration.labelEn.includes('%'));
+    assert(!s.intervalCalibration.labelFa.includes('٪'));
+  }
 
-  const pcosSummary = buildStatusSummaryModel(
-    { ...calUser, pcosDiagnosed: true, lang: 'fa' },
-    regular4,
-    '2026-03-27',
-  );
-  assert.equal(pcosSummary.intervalCalibration.isCalibrated, false);
-  assert.equal(pcosSummary.fertility.level, 'uncertain');
-  assert.equal(pcosSummary.intervalCalibration.labelFa, 'تخمین');
+  // Flagged profiles even at n >= 6 MUST NOT display percentage
+  const flaggedProfiles = [
+    { name: 'irregular', patch: { periodFrequency: 'irregular' } },
+    { name: 'approximate', patch: { isApproximatePeriod: true } },
+    { name: 'pcos', patch: { pcosDiagnosed: true } },
+    { name: 'breastfeeding', patch: { isBreastfeeding: true } },
+    { name: 'postpartum', patch: { mode: 'postpartum' } },
+    { name: 'hormonal', patch: { contraceptionType: 'combined_pill' } },
+  ];
+  for (const fp of flaggedProfiles) {
+    const s = buildStatusSummaryModel({ ...calUser, ...fp.patch, lang: 'fa' }, regular7, '2026-06-22');
+    assert.equal(s.intervalCalibration.isCalibrated, false, fp.name);
+    assert.equal(s.intervalCalibration.labelFa, 'تخمین', fp.name);
+    assert(!s.intervalCalibration.labelEn.includes('%'), fp.name);
+    assert(!s.intervalCalibration.labelFa.includes('٪'), fp.name);
+  }
 
   // Direct formatting helpers clamp at 6 stored / 3 displayed
   assert.deepEqual(normalizePredErrorDiffs([9, 8, 7, 6, 5, 4, 1, 2, 0]), [6, 5, 4, 1, 2, 0]);
@@ -79,7 +91,7 @@ test('Stage 8 Pure View Model — Interval % gating, 4-level fertility explanati
 });
 
 test('Stage 8 UI Output — Home, Status, and Status Photo Caption in EN/FA respect calibration gating & errors', () => {
-  const regular4 = makeRegularPeriods(4, '2026-01-01', 28);
+  const regular7 = makeRegularPeriods(7, '2026-01-01', 28);
   const userEn = {
     id: 10,
     tgId: 202,
@@ -91,43 +103,43 @@ test('Stage 8 UI Output — Home, Status, and Status Photo Caption in EN/FA resp
   };
   const userFa = { ...userEn, lang: 'fa' };
 
-  const homeEn = formatHomeCard(userEn, regular4, null, '2026-04-05');
-  assert(homeEn.text.includes('80% est. interval'));
+  const homeEn = formatHomeCard(userEn, regular7, null, '2026-06-22');
+  assert(homeEn.text.includes('80% est. (sim-based)'));
   assert(homeEn.text.includes('2, 1, 0d diff'));
   assert(homeEn.text.includes("Today's fertility:"));
 
-  const homeFa = formatHomeCard(userFa, regular4, null, '2026-04-05');
-  assert(homeFa.text.includes('بازه ~۸۰٪'));
+  const homeFa = formatHomeCard(userFa, regular7, null, '2026-06-22');
+  assert(homeFa.text.includes('تخمین ~۸۰٪ (شبیه‌سازی)'));
   assert(homeFa.text.includes('۲، ۱، ۰ روز اختلاف'));
   assert(homeFa.text.includes('باروری امروز:'));
 
-  const statusEn = formatStatusCard(userEn, regular4, '2026-04-05');
-  assert(statusEn.includes('80% est. interval'));
+  const statusEn = formatStatusCard(userEn, regular7, '2026-06-22');
+  assert(statusEn.includes('80% est. (sim-based)'));
   assert(statusEn.includes('2, 1, 0d diff'));
 
-  const statusFa = formatStatusCard(userFa, regular4, '2026-04-05');
-  assert(statusFa.includes('بازه ~۸۰٪'));
+  const statusFa = formatStatusCard(userFa, regular7, '2026-06-22');
+  assert(statusFa.includes('تخمین ~۸۰٪ (شبیه‌سازی)'));
   assert(statusFa.includes('۲، ۱، ۰ روز اختلاف'));
 
-  const capEn = formatStatusPhotoCaption(userEn, regular4, '2026-04-05');
-  assert(capEn.caption.includes('80% est. interval'));
+  const capEn = formatStatusPhotoCaption(userEn, regular7, '2026-06-22');
+  assert(capEn.caption.includes('80% est. (sim-based)'));
   assert(capEn.caption.includes('2, 1, 0d diff'));
   assert(capEn.caption.replace(/<[^>]+>/g, '').length <= 1024);
 
-  const capFa = formatStatusPhotoCaption(userFa, regular4, '2026-04-05');
-  assert(capFa.caption.includes('بازه ~۸۰٪'));
+  const capFa = formatStatusPhotoCaption(userFa, regular7, '2026-06-22');
+  assert(capFa.caption.includes('تخمین ~۸۰٪ (شبیه‌سازی)'));
   assert(capFa.caption.includes('۲، ۱، ۰ روز اختلاف'));
   assert(capFa.caption.replace(/<[^>]+>/g, '').length <= 1024);
 
-  // Uncalibrated user (n = 1): NO misleading percentage anywhere in headings
-  const coldPeriods = makeRegularPeriods(1, '2026-04-01', 28);
-  const coldStatusFa = formatStatusCard(userFa, coldPeriods, '2026-04-05');
-  assert(coldStatusFa.includes('پریود بعدی (تخمین)'));
-  assert(!coldStatusFa.includes('۸۰٪'));
+  // Uncalibrated user (n = 3, below n >= 6 gate): NO misleading percentage anywhere in headings
+  const belowGatePeriods = makeRegularPeriods(4, '2026-01-01', 28);
+  const belowStatusFa = formatStatusCard(userFa, belowGatePeriods, '2026-04-05');
+  assert(belowStatusFa.includes('پریود بعدی (تخمین)'));
+  assert(!belowStatusFa.includes('۸۰٪'));
 
-  const coldStatusEn = formatStatusCard(userEn, coldPeriods, '2026-04-05');
-  assert(coldStatusEn.includes('NEXT PERIOD (Estimate)'));
-  assert(!coldStatusEn.includes('80%'));
+  const belowStatusEn = formatStatusCard(userEn, belowGatePeriods, '2026-04-05');
+  assert(belowStatusEn.includes('NEXT PERIOD (Estimate)'));
+  assert(!belowStatusEn.includes('80%'));
 });
 
 test('Stage 8 Ring Compatibility — Renders all 4 fertility levels cleanly without misleading green halos', () => {
@@ -165,7 +177,11 @@ test('Stage 8 Ring Compatibility — Renders all 4 fertility levels cleanly with
   assert.equal(levelsSeen.size, 4);
 
   // Also ensure buildRingModel propagates intervalCalibration + errorHistory
-  const m = buildRingModel({ ...baseUser, predErrorDiffs: [1, 0] }, regular4, '2026-04-05', { lang: 'en' });
+  const regular7 = makeRegularPeriods(7, '2026-01-01', 28);
+  const mBelow = buildRingModel({ ...baseUser, predErrorDiffs: [1, 0] }, regular4, '2026-04-05', { lang: 'en' });
+  assert.equal(mBelow.intervalCalibration.isCalibrated, false);
+  assert.deepEqual(mBelow.errorHistory.diffs, [1, 0]);
+  const m = buildRingModel({ ...baseUser, predErrorDiffs: [1, 0] }, regular7, '2026-06-22', { lang: 'en' });
   assert.equal(m.intervalCalibration.isCalibrated, true);
   assert.deepEqual(m.errorHistory.diffs, [1, 0]);
 });

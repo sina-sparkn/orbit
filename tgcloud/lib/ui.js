@@ -1057,7 +1057,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
           ...(pmsStr ? [`${ce('dotOrange')} <b>بازه احتمالی پیش‌قاعدگی (PMS)</b>`, pmsStr] : []),
           `<i>${
             cal.isCalibrated
-              ? 'بازه ~۸۰٪ بر اساس تاریخ‌های ثبت‌شده (کالیبره روی شبیه‌سازی؛ جایگزین پیشگیری نیست).'
+              ? 'تخمین ~۸۰٪ بر اساس شبیه‌سازی از تاریخ‌های ثبت‌شده (داده بالینی نیست؛ جایگزین پیشگیری نیست).'
               : 'تخمین بر اساس تاریخ‌های ثبت‌شده شما (نه یک روز قطعی).'
           }</i>`,
         ]
@@ -1066,7 +1066,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
           ...(pmsStr ? [`${ce('dotOrange')} <b>Est. PMS window:</b> ${pmsStr}`] : []),
           `<i>${
             cal.isCalibrated
-              ? 'Estimated ~80% range from your history (synthetic-backtest calibrated; not contraception).'
+              ? 'Estimated ~80% range from your history (simulation-based estimate; not clinical data or contraception).'
               : 'An estimated date range based on your recorded history.'
           }</i>`,
         ];

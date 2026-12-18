@@ -72,27 +72,52 @@ test('Stage 7 Backtest — fixed-seed walk-forward coverage & zero fertile low-r
   assert(bbtRes.overall.periodCoverage >= 0.75 && bbtRes.overall.periodCoverage <= 0.86);
 });
 
-test('Stage 7 Calibration Flag — isCalibratedProbability gates cleanly on verified regimes only', () => {
-  const regular4 = makeRegularPeriods(4, 28);
-  const calPred = predictCycle(regular4, { today: '2026-04-05' });
+test('Stage 7 Calibration Flag — isCalibratedProbability gates cleanly on n >= 6 verified regimes only', () => {
+  const regular7 = makeRegularPeriods(7, 28); // 6 completed exact cycles
+  const calPred = predictCycle(regular7, { today: '2026-06-22' });
+  assert.equal(calPred.stats.validCycleCount, 6);
   assert.equal(calPred.confidenceFactors.isCalibratedProbability, true);
   assert.equal(calPred.confidenceFactors.nominalCoverage, 80);
   assert.equal(calPred.confidenceFactors.calibrationBasis, 'synthetic_backtest');
+  assert(calPred.confidenceFactors.summaryEn.toLowerCase().includes('simulation-based'));
+  assert(calPred.confidenceFactors.summaryFa.includes('شبیه‌سازی'));
 
-  // Uncalibrated regimes must remain false
-  const coldStart = predictCycle(makeRegularPeriods(1, 28), { today: '2026-01-10' });
-  assert.equal(coldStart.confidenceFactors.isCalibratedProbability, false);
-  assert.equal(coldStart.confidenceFactors.calibrationBasis, 'heuristic');
+  // Below the n >= 6 gate (0..5 completed cycles) must NEVER show calibrated probability
+  for (let periodCount = 1; periodCount <= 6; periodCount++) {
+    const p = makeRegularPeriods(periodCount, 28);
+    const pred = predictCycle(p, { today: formatISODate(addDays(p[p.length - 1].startDate, 5)) });
+    assert.equal(
+      pred.confidenceFactors.isCalibratedProbability,
+      false,
+      `Expected false for n=${periodCount - 1} completed cycles`,
+    );
+    assert.equal(pred.confidenceFactors.calibrationBasis, 'heuristic');
+    assert.equal(pred.confidenceFactors.nominalCoverage, null);
+  }
 
-  const approxPred = predictCycle(regular4, { today: '2026-04-05', isApproximate: true });
+  // Uncalibrated regimes must remain false even at n >= 6
+  const approxPred = predictCycle(regular7, { today: '2026-06-22', isApproximate: true });
   assert.equal(approxPred.confidenceFactors.isCalibratedProbability, false);
 
-  const pcosPred = predictCycle(regular4, { today: '2026-04-05', pcosDiagnosed: true });
+  const pcosPred = predictCycle(regular7, { today: '2026-06-22', pcosDiagnosed: true });
   assert.equal(pcosPred.confidenceFactors.isCalibratedProbability, false);
 
-  const bfPred = predictCycle(regular4, { today: '2026-04-05', isBreastfeeding: true });
+  const bfPred = predictCycle(regular7, { today: '2026-06-22', isBreastfeeding: true });
   assert.equal(bfPred.confidenceFactors.isCalibratedProbability, false);
 
-  const irrPred = predictCycle(regular4, { today: '2026-04-05', periodFrequency: 'irregular' });
+  const ppPred = predictCycle(regular7, { today: '2026-06-22', isPostpartum: true });
+  assert.equal(ppPred.confidenceFactors.isCalibratedProbability, false);
+
+  const hcPred = predictCycle(regular7, { today: '2026-06-22', contraceptionType: 'combined_pill' });
+  assert.equal(hcPred.confidenceFactors.isCalibratedProbability, false);
+
+  const irrPred = predictCycle(regular7, { today: '2026-06-22', periodFrequency: 'irregular' });
   assert.equal(irrPred.confidenceFactors.isCalibratedProbability, false);
+
+  // Shifted regular history (patternShiftDetected = true) must remain false
+  const shiftedStarts = ['2025-01-01', '2025-01-29', '2025-02-26', '2025-03-26', '2025-04-23', '2025-05-29', '2025-07-04'];
+  const shiftedPeriods = shiftedStarts.map((d, i) => ({ id: i + 1, startDate: d, isApproximate: false }));
+  const shiftedPred = predictCycle(shiftedPeriods, { today: '2025-07-10' });
+  assert.equal(shiftedPred.stats.patternShiftDetected, true);
+  assert.equal(shiftedPred.confidenceFactors.isCalibratedProbability, false);
 });

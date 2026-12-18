@@ -258,6 +258,7 @@ export function calculateCycleLengths(periods) {
 const DEFAULT_HALF_LIFE_CYCLES = 4;
 const DEFAULT_LUTEAL_VARIANCE = 2.25; // SD ~ 1.5 days
 const EMPIRICAL_QUANTILE_MIN_N = 6;
+const CALIBRATION_MIN_N = 6;
 const DEFAULT_QUANTILE_LOW = 0.10;
 const DEFAULT_QUANTILE_HIGH = 0.90;
 
@@ -1199,7 +1200,7 @@ export function predictCycle(periodsInput, options = {}) {
 
   const isSyntheticCalibrated =
     isUsingDefaultCalibratedParams &&
-    n >= 2 &&
+    n >= CALIBRATION_MIN_N &&
     !hasApproximate &&
     !stats.patternShiftDetected &&
     !suppressOvulationAndFertility &&
@@ -1218,9 +1219,9 @@ export function predictCycle(periodsInput, options = {}) {
   };
   if (isSyntheticCalibrated) {
     confidenceFactors.summaryEn =
-      `~80% interval from ${n} cycles (synthetic-backtest calibrated; not clinical data or contraception).`;
+      `~80% simulation-based estimate from ${n} cycles (not clinical data or contraception).`;
     confidenceFactors.summaryFa =
-      `بازه ~۸۰٪ بر اساس ${n} چرخه (کالیبره‌شده روی شبیه‌سازی مصنوعی؛ جایگزین ارزیابی بالینی یا پیشگیری نیست).`;
+      `تخمین ~۸۰٪ بر اساس شبیه‌سازی از ${n} چرخه (داده بالینی نیست و جایگزین پیشگیری نیست).`;
   }
 
   const typicalDays = Math.max(15, Math.round(stats.typicalLength));

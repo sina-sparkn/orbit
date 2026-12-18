@@ -142,11 +142,11 @@ export function formatIntervalCalibration(prediction, lang = 'fa') {
     isCalibrated,
     nominalCoverage: nominalPct,
     basis: isCalibrated ? (cf.calibrationBasis || 'synthetic_backtest') : 'heuristic',
-    labelEn: isCalibrated ? `${nominalPct}% est. interval` : 'Estimate',
-    labelFa: isCalibrated ? `بازه ~${toPersianDigits(nominalPct)}٪` : 'تخمین',
+    labelEn: isCalibrated ? `${nominalPct}% est. (sim-based)` : 'Estimate',
+    labelFa: isCalibrated ? `تخمین ~${toPersianDigits(nominalPct)}٪ (شبیه‌سازی)` : 'تخمین',
     badge: isFa
-      ? (isCalibrated ? `بازه ~${toPersianDigits(nominalPct)}٪` : 'تخمین')
-      : (isCalibrated ? `${nominalPct}% est. interval` : 'Estimate'),
+      ? (isCalibrated ? `تخمین ~${toPersianDigits(nominalPct)}٪ (شبیه‌سازی)` : 'تخمین')
+      : (isCalibrated ? `${nominalPct}% est. (sim-based)` : 'Estimate'),
   };
 }
 
