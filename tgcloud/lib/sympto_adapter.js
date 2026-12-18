@@ -1,8 +1,9 @@
 // tgcloud/lib/sympto_adapter.js — Bridges Orbit periods/dailyLogs and drip cycle days to sympto.
 
-import createDripCycleEngine, { formatStrictISODate } from './drip_cycle.js';
+import createDripCycleEngine, { formatStrictISODate, parseStrictISODate, addISODays } from './drip_cycle.js';
 import { mapOrbitMucusToNfp } from './nfp_mucus.js';
 import getSymptoThermalStatus from './sympto/index.js';
+import getTemperatureShift from './sympto/temperature.js';
 
 const ORBIT_FLOW_TO_BLEEDING = {
   spotting: 1,
@@ -305,4 +306,91 @@ export function evaluateSymptoThermalForUser(
     temperatureShift: status.temperatureShift || null,
     secondaryShift: status.mucusShift || status.cervixShift || null,
   };
+}
+
+/**
+ * Extracts verified historical luteal lengths (in days from estimated ovulation ~FHM-1 to next cycle start)
+ * from past completed cycles that exhibit a valid Sensiplan temperature shift (and agree with mucus/cervix
+ * when secondary symptom logs exist). Disturbed temperatures are automatically excluded.
+ */
+export function extractPersonalLutealLengths(
+  periodsList = [],
+  dailyLogsList = [],
+  options = {},
+) {
+  if (!Array.isArray(periodsList) || periodsList.length < 2 || !Array.isArray(dailyLogsList) || dailyLogsList.length === 0) {
+    return [];
+  }
+  const { secondarySymptom = 'mucus', minValidLength = 10, maxValidLength = 90 } = options;
+
+  const sortedPeriods = periodsList
+    .map((p) => {
+      const startIso = formatStrictISODate(typeof p === 'string' || p instanceof Date ? p : p?.startDate);
+      if (!startIso) return null;
+      return {
+        startDate: startIso,
+        isApproximate: Boolean(typeof p === 'object' && p !== null && p.isApproximate),
+        gapStatus: typeof p === 'object' && p !== null ? p.gapStatus || null : null,
+      };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+
+  if (sortedPeriods.length < 2) return [];
+
+  const { cycleDaysSortedByDate } = buildDripDaysFromOrbit(sortedPeriods, dailyLogsList);
+  const extracted = [];
+
+  for (let i = 0; i < sortedPeriods.length - 1; i++) {
+    const curr = sortedPeriods[i];
+    const next = sortedPeriods[i + 1];
+    if (curr.isApproximate || next.isApproximate) continue;
+    if (next.gapStatus === 'pending' || next.gapStatus === 'unknown') continue;
+
+    const currDt = parseStrictISODate(curr.startDate);
+    const nextDt = parseStrictISODate(next.startDate);
+    const cycleLen = Math.round((nextDt.getTime() - currDt.getTime()) / 86400000);
+    if (cycleLen < minValidLength || cycleLen > maxValidLength) continue;
+
+    const cycleDaysDesc = cycleDaysSortedByDate.filter(
+      (d) => d.date >= curr.startDate && d.date < next.startDate,
+    );
+    if (cycleDaysDesc.length < 9) continue;
+
+    const formatted = formatCycleForSympto(cycleDaysDesc);
+    const validTemps = formatted.filter((d) => typeof d.temperature === 'number').length;
+    if (validTemps < 9) continue;
+
+    const tempShift = getTemperatureShift(formatted);
+    if (!tempShift?.detected || !tempShift.firstHighMeasurementDay?.date) continue;
+
+    const secCount = formatted.filter((d) =>
+      secondarySymptom === 'cervix' ? Boolean(d.cervix) : typeof d.mucus === 'number',
+    ).length;
+
+    if (secCount >= 4 && typeof formatted[0]?.bleeding === 'number') {
+      try {
+        const status = getSymptoThermalStatus({
+          cycle: formatted,
+          secondarySymptom,
+          excludePreOvu: true,
+        });
+        const secDetected = Boolean(status?.mucusShift?.detected || status?.cervixShift?.detected);
+        if (!status?.temperatureShift?.detected || !secDetected) continue;
+      } catch {
+        continue;
+      }
+    }
+
+    const fhmDt = parseStrictISODate(tempShift.firstHighMeasurementDay.date);
+    if (!fhmDt) continue;
+    // Ovulation typically occurs ~1 day before the first high thermal measurement (FHM)
+    const ovDt = new Date(fhmDt.getTime() - 86400000);
+    const lutealLen = Math.round((nextDt.getTime() - ovDt.getTime()) / 86400000);
+    if (lutealLen >= 8 && lutealLen <= 18) {
+      extracted.push(lutealLen);
+    }
+  }
+
+  return extracted;
 }

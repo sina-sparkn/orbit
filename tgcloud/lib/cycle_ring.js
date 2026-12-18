@@ -41,7 +41,7 @@ export function buildRingModel(user, periodsList, todayStr, options = {}) {
     pcosDiagnosed: Boolean(user?.pcosDiagnosed),
     userTypicalLength: user?.typicalCycleLength ?? null,
     isApproximate: Boolean(user?.isApproximatePeriod),
-    lutealDays: user?.lutealPhaseLength,
+    lutealDays: user?.lutealPhaseLength ?? null,
     periodFrequency: user?.periodFrequency ?? null,
     dailyLogs: options.dailyLogs ?? null,
   });

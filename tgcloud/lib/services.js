@@ -171,6 +171,7 @@ export async function getOrCreateUser(tgId) {
       lang: 'fa',
       remindTime: getDefaultRemindTime(tgId),
       onboardingStep: 'welcome',
+      lutealPhaseLength: null,
       createdAt: new Date().toISOString(),
     }).returning().run();
     user = res[0];
@@ -1026,7 +1027,7 @@ export async function exportUserData(user, options = {}) {
       contraceptionType: decodedUser.contraceptionType || null,
       pregnancyDueDate: decodedUser.pregnancyDueDate || null,
       postpartumDate: decodedUser.postpartumDate || null,
-      lutealPhaseLength: decodedUser.lutealPhaseLength || 14,
+      lutealPhaseLength: decodedUser.lutealPhaseLength ?? null,
       goals: decodedUser.goals || null,
       trackingCategories: decodedUser.trackingCategories || null,
       typicalCycleLength: decodedUser.typicalCycleLength ?? null,

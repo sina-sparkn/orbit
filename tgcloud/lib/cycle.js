@@ -7,6 +7,7 @@ import getSymptoThermalStatus from './sympto/index.js';
 import {
   buildDripDaysFromOrbit,
   evaluateSymptoThermalForUser,
+  extractPersonalLutealLengths,
   formatCycleForSympto,
   getCycleStatusForDay,
 } from './sympto_adapter.js';
@@ -20,6 +21,7 @@ export {
   getSymptoThermalStatus,
   buildDripDaysFromOrbit,
   evaluateSymptoThermalForUser,
+  extractPersonalLutealLengths,
   formatCycleForSympto,
   getCycleStatusForDay,
 };
@@ -1023,18 +1025,63 @@ export function predictCycle(periodsInput, options = {}) {
     lowConfidencePeriod: Boolean(isBreastfeedingActive || isPcosActive),
   };
 
-  const userTypicalLength = rawTypicalLength ?? typicalCycleLength;
-  const isApproximate = Boolean(rawIsApproximate || isApproximatePeriod);
-  const rawLuteal = options.lutealDays ?? options.lutealPhaseLength;
-  const lutealDays =
-    rawLuteal != null && Number.isFinite(Number(rawLuteal))
-      ? Math.min(16, Math.max(10, Math.round(Number(rawLuteal))))
-      : 13;
-
   const normalized = normalizePeriods(periodsInput);
   if (normalized.length === 0) {
     throw new Error('At least one period start date is required');
   }
+
+  const extractedLutealValues =
+    !suppressOvulationAndFertility && Array.isArray(dailyLogs) && dailyLogs.length > 0 && normalized.length >= 2
+      ? extractPersonalLutealLengths(normalized, dailyLogs, { secondarySymptom })
+      : [];
+
+  let personalLuteal = {
+    sampleCount: extractedLutealValues.length,
+    values: extractedLutealValues,
+    rawMedian: null,
+    shrunkMean: null,
+    effectiveDays: null,
+    lutealVariance: lutealVariance,
+    lutealSource: 'default',
+  };
+
+  if (extractedLutealValues.length >= 2) {
+    const lStats = getCycleLengthStats(extractedLutealValues);
+    const k = extractedLutealValues.length;
+    const rawMedian = lStats.median;
+    const meanVal = lStats.mean;
+    const sampleVar = k >= 2
+      ? extractedLutealValues.reduce((acc, v) => acc + ((v - meanVal) ** 2), 0) / (k - 1)
+      : DEFAULT_LUTEAL_VARIANCE;
+    const pooledVar = ((3 * DEFAULT_LUTEAL_VARIANCE) + ((k - 1) * sampleVar)) / (3 + (k - 1));
+    const wPrior = Math.max(1.0, pooledVar / DEFAULT_LUTEAL_VARIANCE);
+    const shrunkMean = ((wPrior * 13) + (k * rawMedian)) / (wPrior + k);
+    const effectiveDays = Math.min(16, Math.max(10, Math.round(shrunkMean)));
+    personalLuteal = {
+      sampleCount: k,
+      values: extractedLutealValues,
+      rawMedian,
+      shrunkMean: Math.round(shrunkMean * 100) / 100,
+      effectiveDays,
+      lutealVariance: Math.round(pooledVar * 100) / 100,
+      lutealSource: 'personal',
+    };
+  }
+
+  const userTypicalLength = rawTypicalLength ?? typicalCycleLength;
+  const isApproximate = Boolean(rawIsApproximate || isApproximatePeriod);
+  const rawLuteal = options.lutealDays ?? options.lutealPhaseLength;
+  let lutealDays = 13;
+  let effectiveLutealVar = personalLuteal.lutealVariance;
+  let lutealSource = 'default';
+  if (rawLuteal != null && Number.isFinite(Number(rawLuteal))) {
+    lutealDays = Math.min(16, Math.max(10, Math.round(Number(rawLuteal))));
+    lutealSource = 'manual';
+  } else if (personalLuteal.sampleCount >= 2 && personalLuteal.effectiveDays != null) {
+    lutealDays = personalLuteal.effectiveDays;
+    lutealSource = 'personal';
+  }
+  personalLuteal.lutealSource = lutealSource;
 
   const statsOpts = {
     isTeen,
@@ -1042,7 +1089,7 @@ export function predictCycle(periodsInput, options = {}) {
     ageGroup,
     halfLifeCycles,
     periodFrequency,
-    lutealVariance,
+    lutealVariance: effectiveLutealVar,
   };
   if (userTypicalLength != null) {
     statsOpts.userTypicalLength = userTypicalLength;
@@ -1062,7 +1109,7 @@ export function predictCycle(periodsInput, options = {}) {
   };
 
   const typicalDays = Math.max(15, Math.round(stats.typicalLength));
-  const nextPeriodPoint = addDays(lastStart, typicalDays);
+  let nextPeriodPoint = addDays(lastStart, typicalDays);
 
   const periodInterval = computeAsymmetricInterval({
     pointDays: typicalDays,
@@ -1172,8 +1219,67 @@ export function predictCycle(periodsInput, options = {}) {
 
   const todayUtc = parseISODate(formatISODate(today));
   let lhPositiveDate = null;
+  let predictionSource = suppressOvulationAndFertility ? 'suppressed' : 'cycle_history';
 
-  if (!suppressOvulationAndFertility) {
+  const symptoThermal = !suppressOvulationAndFertility && Array.isArray(dailyLogs) && dailyLogs.length > 0
+    ? evaluateSymptoThermalForUser(normalized, dailyLogs, formatISODate(todayUtc), { secondarySymptom })
+    : null;
+
+  if (
+    !suppressOvulationAndFertility &&
+    symptoThermal?.available &&
+    symptoThermal?.ovulationConfirmed &&
+    symptoThermal?.temperatureShift?.firstHighMeasurementDay?.date
+  ) {
+    const fhmDate = parseISODate(symptoThermal.temperatureShift.firstHighMeasurementDay.date);
+    if (fhmDate) {
+      let confirmedOv = addDays(fhmDate, -1);
+      const minOv = addDays(lastStart, 5);
+      if (confirmedOv.getTime() < minOv.getTime()) confirmedOv = minOv;
+      if (confirmedOv.getTime() > todayUtc.getTime()) confirmedOv = todayUtc;
+
+      nextPeriodPoint = addDays(confirmedOv, lutealDays);
+      let lutealSpread = Math.max(2, Math.round(1.28 * Math.sqrt(Math.max(1.0, effectiveLutealVar))));
+      if (isPcosActive) {
+        lutealSpread = Math.max(lutealSpread + 2, 5);
+      }
+      nextPeriodStart = addDays(nextPeriodPoint, -lutealSpread);
+      nextPeriodEnd = addDays(nextPeriodPoint, lutealSpread);
+      if (nextPeriodStart.getTime() <= lastStart.getTime()) {
+        nextPeriodStart = addDays(lastStart, 1);
+      }
+      if (nextPeriodEnd.getTime() < nextPeriodStart.getTime()) {
+        nextPeriodEnd = addDays(nextPeriodStart, 2);
+      }
+
+      const maxOvEnd = addDays(nextPeriodStart, -1);
+      let ovStart = addDays(confirmedOv, -1);
+      let ovEnd = fhmDate;
+      if (ovEnd.getTime() > maxOvEnd.getTime()) ovEnd = maxOvEnd;
+      if (ovStart.getTime() <= lastStart.getTime()) ovStart = addDays(lastStart, 1);
+      if (ovEnd.getTime() < ovStart.getTime()) ovEnd = ovStart;
+      ovulationPoint = confirmedOv.getTime() <= ovEnd.getTime() ? confirmedOv : ovEnd;
+      ovulationRange = { start: ovStart, end: ovEnd };
+
+      let fStart = addDays(ovStart, -5);
+      const postStartIso = symptoThermal.status?.phases?.postOvulatory?.start?.date;
+      let fEnd = postStartIso ? parseISODate(postStartIso) : addDays(ovEnd, 1);
+      if (!fEnd || fEnd.getTime() < ovEnd.getTime()) fEnd = addDays(ovEnd, 1);
+      if (fStart.getTime() <= lastStart.getTime()) fStart = addDays(lastStart, 1);
+      if (fEnd.getTime() >= nextPeriodStart.getTime()) fEnd = addDays(nextPeriodStart, -1);
+      if (fEnd.getTime() < fStart.getTime()) fEnd = fStart;
+      fertileRange = { start: fStart, end: fEnd };
+
+      predictionSource = 'sympto_confirmed';
+      if (!isPcosActive && !stats.userReportedIrregular && !stats.statisticallyIrregular) {
+        confidence = 'high';
+      }
+      confidenceFactors.summaryEn =
+        `Post-ovulation period window from confirmed Sensiplan shift + ${lutealDays}d ${lutealSource} luteal length (±${lutealSpread}d).`;
+      confidenceFactors.summaryFa =
+        `پنجره پریود بعدی بر اساس جهش دمای تأییدشده + فاز لوتئال ${lutealDays} روزه (±${lutealSpread} روز) بازمحاسبه شد.`;
+    }
+  } else if (!suppressOvulationAndFertility) {
     lhPositiveDate = findLatestLhPositiveInCycle(dailyLogs, lastStart, todayUtc);
     if (lhPositiveDate && lhPositiveDate.getTime() < addDays(nextPeriodStart, -1).getTime()) {
       const maxOvEnd = addDays(nextPeriodStart, -1);
@@ -1195,6 +1301,7 @@ export function predictCycle(periodsInput, options = {}) {
       if (lhFEnd.getTime() >= nextPeriodStart.getTime()) lhFEnd = addDays(nextPeriodStart, -1);
       if (lhFEnd.getTime() < lhFStart.getTime()) lhFEnd = lhFStart;
       fertileRange = { start: lhFStart, end: lhFEnd };
+      predictionSource = 'lh_surge';
     }
   }
 
@@ -1246,10 +1353,6 @@ export function predictCycle(periodsInput, options = {}) {
 
   const predictedMenses = buildDripPredictedMenses(lastStart, stats.cycleLengths);
 
-  const symptoThermal = !suppressOvulationAndFertility && Array.isArray(dailyLogs) && dailyLogs.length > 0
-    ? evaluateSymptoThermalForUser(normalized, dailyLogs, formatISODate(todayUtc), { secondarySymptom })
-    : null;
-
   const observed = {
     lastStart,
     lastPeriod: stats.lastPeriod,
@@ -1271,6 +1374,7 @@ export function predictCycle(periodsInput, options = {}) {
   }
 
   const estimates = {
+    source: predictionSource,
     nextPeriodRange: { start: nextPeriodStart, end: nextPeriodEnd },
     nextPeriodPoint,
     ovulationRange,
@@ -1278,6 +1382,7 @@ export function predictCycle(periodsInput, options = {}) {
     fertileRange,
     pmsRange,
     lutealDays,
+    personalLuteal,
     predictedMenses,
     isCalendarEstimateOnly: !(symptoThermal?.available && symptoThermal?.ovulationConfirmed),
     isSuppressed: suppressOvulationAndFertility,
