@@ -42,12 +42,22 @@ test('Stage 8 Pure View Model — Interval % gating, 4-level fertility explanati
   const calUser = { id: 1, tgId: 101, lang: 'en', predErrorDiffs: [3, 1, 2, 0] };
   const calSummary = buildStatusSummaryModel(calUser, regular7, '2026-06-22');
 
-  assert.equal(calSummary.intervalCalibration.isCalibrated, true);
-  assert.equal(calSummary.intervalCalibration.nominalCoverage, 80);
-  assert(calSummary.intervalCalibration.labelEn.includes('80%'));
-  assert(calSummary.intervalCalibration.labelEn.includes('sim-based'));
-  assert(calSummary.intervalCalibration.labelFa.includes('۸۰٪'));
-  assert(calSummary.intervalCalibration.labelFa.includes('شبیه‌سازی'));
+  // With CALIBRATION_ENABLED = false, even n = 6 regular exact cycles must show Estimate / تخمین (never a %)
+  assert.equal(calSummary.intervalCalibration.isCalibrated, false);
+  assert.equal(calSummary.intervalCalibration.nominalCoverage, null);
+  assert.equal(calSummary.intervalCalibration.labelEn, 'Estimate');
+  assert.equal(calSummary.intervalCalibration.labelFa, 'تخمین');
+  assert(!calSummary.intervalCalibration.labelEn.includes('%'));
+  assert(!calSummary.intervalCalibration.labelFa.includes('٪'));
+
+  // Dormant formatting code path stays verified when flag is explicitly passed true
+  const syntheticCal = formatIntervalCalibration(
+    { confidenceFactors: { isCalibratedProbability: true, nominalCoverage: 80, calibrationBasis: 'synthetic_backtest' } },
+    'en',
+  );
+  assert.equal(syntheticCal.isCalibrated, true);
+  assert(syntheticCal.labelEn.includes('80%'));
+  assert(syntheticCal.labelFa.includes('۸۰٪'));
   assert.deepEqual(calSummary.errorHistory.diffs, [1, 2, 0]);
   assert.equal(calSummary.errorHistory.textEn, '1, 2, 0d diff');
   assert.equal(calSummary.errorHistory.textFa, '۱، ۲، ۰ روز اختلاف');
@@ -104,30 +114,34 @@ test('Stage 8 UI Output — Home, Status, and Status Photo Caption in EN/FA resp
   const userFa = { ...userEn, lang: 'fa' };
 
   const homeEn = formatHomeCard(userEn, regular7, null, '2026-06-22');
-  assert(homeEn.text.includes('80% est. (sim-based)'));
+  assert(!homeEn.text.includes('80%'));
   assert(homeEn.text.includes('2, 1, 0d diff'));
   assert(homeEn.text.includes("Today's fertility:"));
 
   const homeFa = formatHomeCard(userFa, regular7, null, '2026-06-22');
-  assert(homeFa.text.includes('تخمین ~۸۰٪ (شبیه‌سازی)'));
+  assert(!homeFa.text.includes('۸۰٪'));
   assert(homeFa.text.includes('۲، ۱، ۰ روز اختلاف'));
   assert(homeFa.text.includes('باروری امروز:'));
 
   const statusEn = formatStatusCard(userEn, regular7, '2026-06-22');
-  assert(statusEn.includes('80% est. (sim-based)'));
+  assert(statusEn.includes('NEXT PERIOD (Estimate)'));
+  assert(!statusEn.includes('80%'));
   assert(statusEn.includes('2, 1, 0d diff'));
 
   const statusFa = formatStatusCard(userFa, regular7, '2026-06-22');
-  assert(statusFa.includes('تخمین ~۸۰٪ (شبیه‌سازی)'));
+  assert(statusFa.includes('پریود بعدی (تخمین)'));
+  assert(!statusFa.includes('۸۰٪'));
   assert(statusFa.includes('۲، ۱، ۰ روز اختلاف'));
 
   const capEn = formatStatusPhotoCaption(userEn, regular7, '2026-06-22');
-  assert(capEn.caption.includes('80% est. (sim-based)'));
+  assert(capEn.caption.includes('NEXT PERIOD (Estimate)'));
+  assert(!capEn.caption.includes('80%'));
   assert(capEn.caption.includes('2, 1, 0d diff'));
   assert(capEn.caption.replace(/<[^>]+>/g, '').length <= 1024);
 
   const capFa = formatStatusPhotoCaption(userFa, regular7, '2026-06-22');
-  assert(capFa.caption.includes('تخمین ~۸۰٪ (شبیه‌سازی)'));
+  assert(capFa.caption.includes('پریود بعدی (تخمین)'));
+  assert(!capFa.caption.includes('۸۰٪'));
   assert(capFa.caption.includes('۲، ۱، ۰ روز اختلاف'));
   assert(capFa.caption.replace(/<[^>]+>/g, '').length <= 1024);
 
@@ -182,7 +196,8 @@ test('Stage 8 Ring Compatibility — Renders all 4 fertility levels cleanly with
   assert.equal(mBelow.intervalCalibration.isCalibrated, false);
   assert.deepEqual(mBelow.errorHistory.diffs, [1, 0]);
   const m = buildRingModel({ ...baseUser, predErrorDiffs: [1, 0] }, regular7, '2026-06-22', { lang: 'en' });
-  assert.equal(m.intervalCalibration.isCalibrated, true);
+  assert.equal(m.intervalCalibration.isCalibrated, false);
+  assert.equal(m.intervalCalibration.labelEn, 'Estimate');
   assert.deepEqual(m.errorHistory.diffs, [1, 0]);
 });
 

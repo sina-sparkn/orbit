@@ -259,6 +259,7 @@ const DEFAULT_HALF_LIFE_CYCLES = 4;
 const DEFAULT_LUTEAL_VARIANCE = 2.25; // SD ~ 1.5 days
 const EMPIRICAL_QUANTILE_MIN_N = 6;
 const CALIBRATION_MIN_N = 6;
+export const CALIBRATION_ENABLED = false;
 const DEFAULT_QUANTILE_LOW = 0.10;
 const DEFAULT_QUANTILE_HIGH = 0.90;
 
@@ -1232,6 +1233,7 @@ export function predictCycle(periodsInput, options = {}) {
     ovulationPadding === 0;
 
   const isSyntheticCalibrated =
+    CALIBRATION_ENABLED &&
     isUsingDefaultCalibratedParams &&
     n >= CALIBRATION_MIN_N &&
     !hasApproximate &&
@@ -1429,7 +1431,7 @@ export function predictCycle(periodsInput, options = {}) {
 
       predictionSource = 'sympto_confirmed';
       if (!isPcosActive && !stats.userReportedIrregular && !stats.statisticallyIrregular) {
-        confidence = 'high';
+        confidence = 'medium';
       }
       confidenceFactors.summaryEn =
         `Post-ovulation period window from confirmed Sensiplan shift + ${lutealDays}d ${lutealSource} luteal length (±${lutealSpread}d).`;

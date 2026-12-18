@@ -181,6 +181,10 @@ test('B2 — confirmedOv and extractPersonalLutealLengths share the exact FHM-1 
   const predManual = predictCycle(periods, { today: evalToday, dailyLogs: logs, lutealDays: 14 });
   assert.equal(formatISODate(predManual.nextPeriodPoint), '2026-04-19');
   assert.equal(formatISODate(predManual.ovulationPoint), '2026-04-05');
+  // Item 1: sympto_confirmed confidence must not be 'high' (capped at 'medium')
+  assert.equal(pred.estimates.source, 'sympto_confirmed');
+  assert.equal(pred.confidence, 'medium');
+  assert.equal(predManual.confidence, 'medium');
 });
 
 test('B4 — Persian welcomeBanner keeps English privacy parity, informal register, and has no U+2800 padding', () => {

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { runWalkForwardBacktest } from '../tools/cycle_simulator.js';
-import { predictCycle, addDays, formatISODate } from '../tgcloud/lib/cycle.js';
+import { predictCycle, CALIBRATION_ENABLED, addDays, formatISODate } from '../tgcloud/lib/cycle.js';
 
 function makeRegularPeriods(count, len = 28) {
   const out = [];
@@ -72,15 +72,14 @@ test('Stage 7 Backtest — fixed-seed walk-forward coverage & zero fertile low-r
   assert(bbtRes.overall.periodCoverage >= 0.75 && bbtRes.overall.periodCoverage <= 0.86);
 });
 
-test('Stage 7 Calibration Flag — isCalibratedProbability gates cleanly on n >= 6 verified regimes only', () => {
+test('Stage 7 Calibration Flag — CALIBRATION_ENABLED is false so isCalibratedProbability stays false everywhere', () => {
+  assert.equal(CALIBRATION_ENABLED, false);
   const regular7 = makeRegularPeriods(7, 28); // 6 completed exact cycles
   const calPred = predictCycle(regular7, { today: '2026-06-22' });
   assert.equal(calPred.stats.validCycleCount, 6);
-  assert.equal(calPred.confidenceFactors.isCalibratedProbability, true);
-  assert.equal(calPred.confidenceFactors.nominalCoverage, 80);
-  assert.equal(calPred.confidenceFactors.calibrationBasis, 'synthetic_backtest');
-  assert(calPred.confidenceFactors.summaryEn.toLowerCase().includes('simulation-based'));
-  assert(calPred.confidenceFactors.summaryFa.includes('شبیه‌سازی'));
+  assert.equal(calPred.confidenceFactors.isCalibratedProbability, false);
+  assert.equal(calPred.confidenceFactors.nominalCoverage, null);
+  assert.equal(calPred.confidenceFactors.calibrationBasis, 'heuristic');
 
   // Below the n >= 6 gate (0..5 completed cycles) must NEVER show calibrated probability
   for (let periodCount = 1; periodCount <= 6; periodCount++) {
