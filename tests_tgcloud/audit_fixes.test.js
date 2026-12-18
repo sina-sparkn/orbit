@@ -151,3 +151,33 @@ test('B1 — getCycleLengthStats and personal luteal shrinkage keep short luteal
   assert.equal(pl.lutealVariance, 4.15);
   assert.equal(pl.lutealSource, 'personal');
 });
+
+test('B2 — confirmedOv and extractPersonalLutealLengths share the exact FHM-1 convention', () => {
+  // Construct 3 completed cycles + 1 active cycle with known ovulation on cycle index 13 (day 14)
+  // and FHM (first high measurement) on cycle index 14 (day 15), nextStart at index 27 (27d cycle)
+  // => true luteal length = 27 - 13 = 14 days
+  const periods = [
+    { id: 1, startDate: '2026-01-01', isApproximate: false },
+    { id: 2, startDate: '2026-01-28', isApproximate: false }, // 27d (foll 13, ov idx 13 = Jan 14, FHM Jan 15, lut 14)
+    { id: 3, startDate: '2026-02-24', isApproximate: false }, // 27d
+    { id: 4, startDate: '2026-03-23', isApproximate: false }, // active cycle
+  ];
+  const logs = [
+    ...makeConfirmedSymptoCycleLogs('2026-01-01', 13, 27),
+    ...makeConfirmedSymptoCycleLogs('2026-01-28', 13, 27),
+    ...makeConfirmedSymptoCycleLogs('2026-02-24', 13, 27),
+    ...makeConfirmedSymptoCycleLogs('2026-03-23', 13, 20), // FHM = 2026-03-23 + 14 = 2026-04-06
+  ];
+  const evalToday = '2026-04-11';
+  const pred = predictCycle(periods, { today: evalToday, dailyLogs: logs });
+
+  assert.equal(pred.symptoThermal?.temperatureShift?.firstHighMeasurementDay?.date, '2026-04-06');
+  // confirmedOv = FHM - 1 = 2026-04-05
+  assert.equal(formatISODate(pred.ovulationPoint), '2026-04-05');
+  // extractPersonalLutealLengths: nextStart (2026-01-28) - (FHM 2026-01-15 - 1 = 2026-01-14) = 14
+  assert.deepEqual(pred.estimates.personalLuteal.values, [14, 14, 14]);
+  // With explicit manual lutealDays = 14, nextPeriodPoint = 2026-04-05 + 14 = 2026-04-19 (exact match to 27d cycle)
+  const predManual = predictCycle(periods, { today: evalToday, dailyLogs: logs, lutealDays: 14 });
+  assert.equal(formatISODate(predManual.nextPeriodPoint), '2026-04-19');
+  assert.equal(formatISODate(predManual.ovulationPoint), '2026-04-05');
+});
