@@ -26,7 +26,7 @@ Orbit strictly separates:
    - `confidence` is capped at `'low'` (`'very low'` when `n === 0`) and `confidenceFactors.isLowConfidenceFlag = true`.
 3. **4-Level Daily Fertility Assessment (`assessDailyFertility`)**:
    - Returns `'low' | 'medium' | 'high' | 'uncertain'` plus explicit `reasonKey` and bilingual (`en`/`fa`) 1-sentence explanation.
-   - **Conservative safety invariant:** `'low'` is **never** returned when data is insufficient (`n < 3`), approximate, irregular (`userReportedIrregular` or `statisticallyIrregular`), PCOS-flagged, suppressed, late, pattern-shifted, unconfirmed luteal without Sensiplan post-ovulatory confirmation, or when fertile mucus / positive LH (`today` or `yesterday`) / contradictory temperature signals exist.
+   - **Conservative safety invariant:** Calendar-only tracking **never** returns `'low'`; `'low'` is returned **only** for Sensiplan-confirmed post-ovulatory days (`sympto_post_ovulatory`) when `n >= 3`, data is exact, regular (`!userReportedIrregular && !statisticallyIrregular`), not PCOS-flagged, not suppressed, not late, not pattern-shifted, and with no fertile mucus / positive LH (`today` or within 2 days) / contradictory temperature signals. Out-of-cycle dates (`< lastStart` or `>= nextPeriodRange.start`) return `'uncertain'`.
 
 ---
 
@@ -53,7 +53,7 @@ With pooled observation variance (`nu_0 = 3` prior degrees of freedom):
 ### 3.3 Asymmetric Quantile Intervals & Separate Variance Model
 - Quantile bounds default to `q_low = 0.10`, `q_high = 0.90` (**80% nominal interval**).
 - For `n < 6`, or when `patternShiftDetected` holds, Orbit uses a **right-skewed shifted Log-Normal** parametric model centered at `mu_post` / `var_pred` (`minShift = 12d` for total cycle length, `5d` for follicular phase).
-- For `n >= 6` (without pattern shift), Orbit uses weighted empirical quantiles shifted relative to `pointDays`.
+- **For `n >= 6` (without pattern shift):** Orbit uses weighted empirical quantiles with finite-sample inflation `sqrt((n + 1) / (n - 1))` around `pointDays` (fixes the `n = 6–11` under-coverage cliff observed in non-circular testing).
 - **Separate variance decomposition:** `var(cycle) ≈ var(follicular) + var(luteal)` with default `var_L = 2.25` (`SD ≈ 1.5d`). Ovulation interval uncertainty uses `var_F = max(var_L, var_pred - var_L)` and follicular cycle values `[len_i - lutealDays]`, replacing the older fixed-fraction ovulation spread bug. Irregular / perimenopause histories apply `+1d` `ovulationPadding` (`early` bound) while respecting strict physiological ordering invariants:
   - `lastStart < fertileRange.start <= fertileRange.end < nextPeriodRange.start`
   - `ovulationRange.start <= ovulationPoint <= ovulationRange.end < nextPeriodRange.start`
@@ -64,53 +64,39 @@ With pooled observation variance (`nu_0 = 3` prior degrees of freedom):
 
 - **BBT normalization & disturbance exclusion:** Fahrenheit entries (`> 45`) convert automatically via `(F - 32) * 5 / 9`. Daily readings with a non-empty `tempDisturbance` (`fever`, `alcohol`, `sleep`, `late_wake`, etc.) are stored encrypted and passed as `exclude: true` to the Sensiplan 3-over-6 engine.
 - **LH surge (`lhResult === 'positive'`):** When Sensiplan has not confirmed ovulation, a positive LH test in the current cycle narrows the estimated ovulation window to `[LH, LH + 2d]` (point `LH + 1d`, reflecting `12–36h` surge-to-ovulation lag) and fertile window to `[LH - 1d, ovEnd + 1d]`. **LH alone never confirms post-ovulatory infertility.**
-- **Personal luteal inference & priority:** From each prior cycle with Sensiplan-confirmed temperature shift (`FHM`), observed luteal length is `diffDays(FHM - 1, nextPeriodStart)`. After `>= 2` valid personal observations (`8..19d`), Orbit shrinks the personal median toward `13` days (prior variance `2.25`, `nu_0 = 3`) and clamps to `[10, 16]`. Priority order: **manual user `lutealPhaseLength` (when non-null) > personal inferred (`>= 2` cycles) > default `13`**.
-- **Current-cycle post-ovulation recalculation:** Once Sensiplan confirms ovulation in the current cycle (`confirmedOv = FHM - 1`), `nextPeriodPoint = confirmedOv + lutealDays`, bounds become `±max(2, round(1.28 * sqrt(var_L)))` (wider for PCOS), and `estimates.source = 'sympto_confirmed'`.
+- **Personal luteal inference & priority:** From each prior cycle with Sensiplan-confirmed temperature shift (`FHM`), observed luteal length is `diffDays(FHM - 1, nextPeriodStart)`. After `>= 2` valid personal observations (`8..18d`), Orbit shrinks the personal median toward `13` days using **measured luteal prior variance `4.0` (`SD = 2.0d`, reflecting FHM-1 detection noise, `nu_0 = 3`)** and clamps to `[10, 16]`. Priority order: **manual user `lutealPhaseLength` (when non-null) > personal inferred (`>= 2` cycles) > default `13`**.
+- **Current-cycle post-ovulation recalculation:** Once Sensiplan confirms ovulation in the current cycle (`confirmedOv = FHM - 1`), `nextPeriodPoint = confirmedOv + lutealDays`, bounds use a **two-sided 80% Student-t quantile (`df = max(1, k - 1)`, or `df = 3` prior when `k < 2`)** times `sqrt(max(1.0, measuredLutealVar))` with a **`±3d` floor** (wider for PCOS), `estimates.source = 'sympto_confirmed'`, and `confidence` is capped at **`'medium'`** (never `'high'`).
 
 ---
 
 ## 5. Missing-Period Gaps & Clinical Warnings (Stages 5–6)
 
-- Intervals around `1.8x–2.2x` of the trimmed reference median (`>= 38d` and `<= 90d`) are flagged `pending` in `periods.gap_status` unless the pattern matches repeating alternate-cycle polymorphism. `pending`, `unknown`, and `missed_confirmed` intervals are excluded from statistical summaries and point predictions.
-- Non-diagnostic clinician consultation notes are surfaced when patterns exceed screening thresholds (bleeding `> 7d`, repeated `< 21d` or `> 35d` cycles, `>= 90d` amenorrhea outside pregnancy/postpartum/breastfeeding/hormonal contraception, or frequent intermenstrual spotting).
+- Intervals around `1.8x–2.2x` of the trimmed reference median (`>= 38d` and `<= 90d`) are flagged `pending` in `periods.gap_status` unless the pattern matches repeating alternate-cycle polymorphism. `pending`, `unknown`, and `missed_confirmed` intervals are excluded from **both** `computeCycleStats` and `extractPersonalLutealLengths`. Any period create/update/delete recomputes `gap_status` for affected neighbors, preserving a user's answer only when the same two boundary periods still form the gap.
+- Non-diagnostic clinician consultation notes are surfaced when patterns exceed screening thresholds (`> 7d` bleeding, repeated `< 21d` or `> 35d` cycles, `>= 90d` amenorrhea, or frequent intermenstrual spotting). Suppression uses `getPredictionSuppression(user)`: cycle-length & `>90d` warnings suppress in pregnancy, 6-week postpartum (`<= 42d` from `postpartumDate`), lactation, and hormonal contraception; prolonged bleeding suppresses postpartum/lactation and flags pregnancy bleeding for clinician review (`clinicianReview: true`); spotting suppresses postpartum/lactation/hormonal contraception and flags pregnancy spotting for clinician review.
 
 ---
 
-## 6. Synthetic Walk-Forward Backtest & Calibration (Stage 7)
+## 6. Calibration Disabled & Independent Backtests (Stage 7 + Audit)
 
-> **Crucial Disclosure:** Calibration and coverage checks were evaluated strictly on **synthetic simulated cohorts** generated by [tools/cycle_simulator.js](../tools/cycle_simulator.js) (right-skewed log-normal follicular lengths, `N(13, 1.5)` luteal lengths, anovulatory cycles, and missed period logs) — **NOT real human clinical cohorts** (and therefore circular with the model's parametric assumptions). `isCalibratedProbability` is enabled (`true`, nominal `80%`, `calibrationBasis: 'synthetic_backtest'`) **only** when `n >= 6` (switching to weighted empirical quantiles), cycle data is exact, regular (`!userReportedIrregular && !statisticallyIrregular`), unshifted, not suppressed, and without PCOS/breastfeeding flags. In all cold-start (`n < 6`), irregular, shifted, approximate, or safety-flagged regimes, `isCalibratedProbability` stays `false` (`calibrationBasis: 'heuristic'`).
+> **Calibration Status: DISABLED (`CALIBRATION_ENABLED = false`).** No real de-identified human clinical dataset exists in this repository. Earlier calibration relied strictly on a circular synthetic simulator (`tools/cycle_simulator.js`), which over-covered at `n = 2–5` (86–92%). On independent non-circular generators (`tools/independent_backtest.mjs`, `tools/third_backtest.mjs`), several cohorts/strata still fall outside the 77–83% target band. Consequently, `isCalibratedProbability` is gated **permanently `false`** (`calibrationBasis: 'heuristic'`, UI displays **`Estimate` / `تخمین`** with no percentage) until validated on real clinical data.
 
-Walk-forward simulation results (`tools/run_backtest.mjs`, fixed `seed = 202604`, `50` subjects/profile × `14` cycles, nominal coverage `80%`):
+Independent non-circular validation summary (200 subjects × 20 cycles × 6 cohorts = **20,400 predictions** per run, nominal `80%`, after empirical finite-sample inflation + BBT Student-t + measured luteal prior variance `4.0` + removal of calendar-only `low`):
 
-| Mode / Cohort | Predictions | Period MAE | Period Coverage | Mean Period Width | Ovulation Coverage | Mean Ovulation Width | Low-on-Fertile-Day Rate |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| **Calendar-only Overall** | 1,917 | 4.71d | **80.1%** | 16.88d | 77.0% | 11.51d | **0.000% (0 / 11,361)** |
-| — Regular | 502 | 2.51d | **82.3%** | 10.05d | **86.0%** | 8.67d | **0.000% (0 / 3,395)** |
-| — Teen | 470 | 4.27d | **80.0%** | 16.31d | **80.9%** | 11.91d | **0.000% (0 / 2,569)** |
-| — Irregular | 472 | 5.87d | **78.8%** | 20.55d | 70.6% | 12.90d | **0.000% (0 / 2,807)** |
-| — Perimenopause | 473 | 6.33d | **79.1%** | 21.01d | 68.1% | 13.31d | **0.000% (0 / 2,590)** |
-| **BBT-augmented (35% logs)** | 1,891 | 3.98d | **80.1%** | 13.43d | **83.0%** | 8.60d | **0.000% (0 / 11,172)** |
+| Generator & Seed | Mode | Period MAE | Period Cov | Period Width | Ov Cov | Low on Fertile | Post-Conf Low Before Ov |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `independent_backtest.mjs 90012026` | Calendar-only | 3.03d | **81.67%** | 10.43d | 93.23% | **0 / 127,050** | 0 / 0 |
+| `independent_backtest.mjs 90012026` | BBT-aug (10–40% miss) | 3.37d | **77.32%** | 10.30d | 80.86% | **0 / 127,050** | **0 / 2,902** |
+| `third_backtest.mjs 31415926` (untuned) | Calendar-only | 2.75d | **81.21%** | 9.71d | 88.46% | **0 / 131,320** | 0 / 0 |
+| `third_backtest.mjs 27182818` (untuned) | Calendar-only | 2.78d | **81.16%** | 9.80d | 88.20% | **0 / 130,900** | 0 / 0 |
+| `third_backtest.mjs 31415926` (untuned) | BBT-aug (10–50% miss) | 2.97d | **78.28%** | 9.61d | 76.82% | **0 / 131,320** | **0 / 4,210** |
 
-Stratified by completed valid cycle count `n` (`tools/run_backtest.mjs`, `seed = 202604`, `50` subjects/profile × `14` cycles):
-
-| `n` Bucket | All Profiles N | All Period Cov | Eligible Regular N | Eligible Regular Period Cov | Eligible Regular Mean Width | Eligible Regular Ov Cov |
-|---|---:|---:|---:|---:|---:|---:|
-| `2` | 195 | 82.6% | 50 | **86.0%** (above 85%) | 10.04d | 82.0% |
-| `3` | 193 | 78.2% | 48 | **85.4%** (above 85%) | 9.60d | 89.1% |
-| `4` (`4–5`) | 382 | 80.9% | 87 | **89.7%** (above 85%) | 9.17d | 85.9% |
-| `6` (`6–7`) | 371 | 79.8% | 82 | **80.5%** | 7.84d | 84.6% |
-| `8` (`8–11`) | 683 | 79.8% | 154 | 74.0% | 8.05d | 84.9% |
-| `12+` | 91 | 79.1% | 29 | 72.4% | 8.55d | 75.9% |
-
-At larger sample size (`seed = 202604`, `200` regular subjects × `16` cycles, exact/unshifted): `n=2` **87.4%** (N=198), `n=3` 84.8% (N=191), `n=4` 84.7% (N=183), `n=5` **91.7%** (N=181), `n=6` **76.0%** (N=171), `n=7` **75.4%** (N=171), `n=8` **76.7%** (N=159), `n=9` **80.0%** (N=160), `n=10` **78.9%** (N=152), `n=11` **80.8%** (N=151), `n=12+` **79.0%** (N=329). Because the shifted log-normal interval over-covers at `n = 2–5` (85–92%) while `n >= 6` (weighted empirical quantiles) stabilizes inside 75–85%, the calibration gate is raised to `n >= 6`. See [validation-report.md](validation-report.md) for non-circular independent generator results.
-
-*Note on Irregular / Perimenopause Ovulation Coverage:* Period coverage stays near nominal (`~79%`) across all profiles. Ovulation coverage in high-variance profiles (`~68–71%`) is constrained by the safety invariant `ovulationRange.end < nextPeriodRange.start` (since the 90th-percentile ovulation tail mathematically overlaps the 10th-percentile earliest next period bound when follicular spread is large). Consequently, `isCalibratedProbability` remains `false` for irregular cycles.
+See [validation-report.md](validation-report.md) for full cohort-level and `n`-stratified tables, including every stratum still outside 77–83%.
 
 ---
 
 ## 7. Output Presentation & Derived Prediction Errors (Stage 8)
 
-- **Calibration-Gated Interval Labels (`formatIntervalCalibration`):** Home, Status, and Status Photo headings display explicit simulation-based percentage coverage (`80% est. (sim-based)` / `تخمین ~۸۰٪ (شبیه‌سازی)`) **only** when `confidenceFactors.isCalibratedProbability === true` (`n >= 6` exact, regular, unshifted, unsuppressed). All uncalibrated/irregular/cold-start/flagged predictions display `Estimate` / `تخمین` with no percentage claim.
+- **Calibration-Gated Interval Labels (`formatIntervalCalibration`):** Because `CALIBRATION_ENABLED = false`, Home, Status, and Status Photo headings always display **`Estimate` / `تخمین`** with no percentage claim. The formatting code path remains tested in isolation for future clinical calibration.
 - **4-Level Daily Fertility Display & Visual Ring (`buildStatusSummaryModel`, `ring_image.js`):** Daily status surfaces `'low' | 'medium' | 'high' | 'uncertain'` alongside its 1-sentence explanation (`assessDailyFertility`). Ring Today halo hues distinguish fertility levels (`high` magenta-pink, `medium` warm amber, `uncertain` lavender, `low` cool periwinkle) without misleading green safe-day colors.
 - **Derived Prediction Error History (`users.pred_error_diffs`):** On each newly logged non-approximate, non-gap period (`logPeriodStart`), Orbit stores only `|predictedNextPeriodPoint - actualStartDate|` (non-negative integer days, capped at max `6` integers) in `users.pred_error_diffs` — never storing extra historical prediction dates. UI cards display up to the last 3 values (e.g., `1, 2, 0d diff` / `۱، ۲، ۰ روز اختلاف`). Deleted with the `users` record on `deleteUserData()`.
 
