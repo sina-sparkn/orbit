@@ -83,3 +83,47 @@ test('A2 — assessDailyFertility never returns low on/after nextPeriodRange.sta
   );
   assert.notEqual(unboundedFar.phaseKey, 'postOvulatory');
 });
+
+test('A3 — calendar-only low requires n >= 6 exact cycles while confirmed sympto keeps n >= 3 rule', () => {
+  // n = 3 (4 periods): calendar-only day 2 => uncertain
+  const p3 = makeRegularPeriods(4, '2026-01-01', 28);
+  const d2_3 = formatISODate(addDays(p3[p3.length - 1].startDate, 1));
+  const pred3 = predictCycle(p3, { today: d2_3 });
+  assert.equal(pred3.stats.validCycleCount, 3);
+  assert.equal(pred3.fertilityLevel, 'uncertain');
+  assert.equal(pred3.fertilityAssessment.reasonKey, 'insufficient_data');
+
+  // n = 5 (6 periods): calendar-only day 2 => still uncertain
+  const p5 = makeRegularPeriods(6, '2026-01-01', 28);
+  const d2_5 = formatISODate(addDays(p5[p5.length - 1].startDate, 1));
+  const pred5 = predictCycle(p5, { today: d2_5 });
+  assert.equal(pred5.stats.validCycleCount, 5);
+  assert.equal(pred5.fertilityLevel, 'uncertain');
+  assert.equal(pred5.fertilityAssessment.reasonKey, 'insufficient_data');
+
+  // n = 6 (7 periods): calendar-only day 2 => low (consistent 28d cycles, no signs)
+  const p6 = makeRegularPeriods(7, '2026-01-01', 28);
+  const d2_6 = formatISODate(addDays(p6[p6.length - 1].startDate, 1));
+  const pred6 = predictCycle(p6, { today: d2_6 });
+  assert.equal(pred6.stats.validCycleCount, 6);
+  assert.equal(pred6.fertilityLevel, 'low');
+  assert.equal(pred6.fertilityAssessment.reasonKey, 'early_cycle_regular');
+
+  // Confirmed sympto post-ovulatory at n = 3 keeps existing rule (low allowed after confirmed shift)
+  const lastStart3 = p3[p3.length - 1].startDate;
+  const symptoLogs = makeConfirmedSymptoCycleLogs(lastStart3, 14, 24);
+  const postOvDay3 = formatISODate(addDays(lastStart3, 20));
+  const pred3Sympto = predictCycle(p3, { today: postOvDay3, dailyLogs: symptoLogs });
+  assert.equal(pred3Sympto.symptoThermal?.ovulationConfirmed, true);
+  assert.equal(pred3Sympto.fertilityLevel, 'low');
+  assert.equal(pred3Sympto.fertilityAssessment.reasonKey, 'sympto_post_ovulatory');
+
+  // Confirmed sympto at n = 2 still stays uncertain (existing n >= 3 rule preserved)
+  const p2 = makeRegularPeriods(3, '2026-01-01', 28);
+  const lastStart2 = p2[p2.length - 1].startDate;
+  const symptoLogs2 = makeConfirmedSymptoCycleLogs(lastStart2, 14, 24);
+  const pred2Sympto = predictCycle(p2, { today: formatISODate(addDays(lastStart2, 20)), dailyLogs: symptoLogs2 });
+  assert.equal(pred2Sympto.symptoThermal?.ovulationConfirmed, true);
+  assert.equal(pred2Sympto.fertilityLevel, 'uncertain');
+  assert.equal(pred2Sympto.fertilityAssessment.reasonKey, 'insufficient_data');
+});

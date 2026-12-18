@@ -250,23 +250,33 @@ test('Stage 1 Safety — Uncertain, insufficient, irregular, PCOS, shifted, late
   );
   assert.notEqual(approxPred.fertilityLevel, 'low');
 
-  // 5. Contradictory signals: fertile mucus / positive LH on early day 2 (would otherwise be 'low')
-  const regularEarly = predictCycle(REGULAR_PERIODS, { today: '2026-10-25' });
-  assert.equal(regularEarly.fertilityLevel, 'low'); // Day 2 of consistent 28d cycles, no fertile signs
+  // 5. Contradictory signals: fertile mucus / positive LH on early day 2 (would otherwise be 'low' at n>=6)
+  const REGULAR_7_PERIODS = [
+    { id: 1, startDate: '2026-05-09', endDate: '2026-05-13', isApproximate: false },
+    { id: 2, startDate: '2026-06-06', endDate: '2026-06-10', isApproximate: false },
+    { id: 3, startDate: '2026-07-04', endDate: '2026-07-08', isApproximate: false },
+    ...REGULAR_PERIODS.map((p, idx) => ({ ...p, id: idx + 4 })),
+  ];
+  // With only 3 completed cycles (REGULAR_PERIODS), calendar-only early day 2 must stay 'uncertain'
+  const regular3Early = predictCycle(REGULAR_PERIODS, { today: '2026-10-25' });
+  assert.equal(regular3Early.fertilityLevel, 'uncertain');
 
-  const fertileMucusOnDay2 = predictCycle(REGULAR_PERIODS, {
+  const regularEarly = predictCycle(REGULAR_7_PERIODS, { today: '2026-10-25' });
+  assert.equal(regularEarly.fertilityLevel, 'low'); // Day 2 of 6 consistent 28d cycles, no fertile signs
+
+  const fertileMucusOnDay2 = predictCycle(REGULAR_7_PERIODS, {
     today: '2026-10-25',
     dailyLogs: [{ logDate: '2026-10-25', cervicalMucus: 'egg_white' }],
   });
   assert.equal(fertileMucusOnDay2.fertilityLevel, 'high');
 
-  const positiveLhOnDay2 = predictCycle(REGULAR_PERIODS, {
+  const positiveLhOnDay2 = predictCycle(REGULAR_7_PERIODS, {
     today: '2026-10-25',
     dailyLogs: [{ logDate: '2026-10-25', lhResult: 'positive' }],
   });
   assert.equal(positiveLhOnDay2.fertilityLevel, 'high');
 
-  // 6. Regular cycle shows distinct non-binary spectrum: low -> medium -> high -> uncertain (unconfirmed luteal)
+  // 6. Regular cycle (n >= 6) shows distinct non-binary spectrum: low -> medium -> high -> uncertain (unconfirmed luteal)
   const seenLevels = new Set();
   for (let d = 0; d < 28; d++) {
     seenLevels.add(assessDailyFertility(regularEarly, addDays('2026-10-24', d)).level);

@@ -1052,7 +1052,18 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
   }
 
   // 5. Regular history (n >= 3 exact, regular, no PCOS, not late)
+  // Calendar-only early-cycle 'low' requires >= 6 valid exact cycles;
+  // confirmed symptothermal post-ovulatory 'low' keeps the existing n >= 3 rule.
+  const CALENDAR_LOW_MIN_N = 6;
   if (tMs < fStart.getTime()) {
+    if ((stats.validCycleCount || 0) < CALENDAR_LOW_MIN_N) {
+      return mk(
+        'uncertain',
+        'insufficient_data',
+        'Fewer than 6 exact completed cycles are logged, so calendar-only fertility stays uncertain.',
+        'کمتر از ۶ چرخه کامل دقیق ثبت شده است؛ بنابراین برآورد تقویمی در این روز نامطمئن می‌ماند.',
+      );
+    }
     const cycleDay = diffDays(prediction.lastStart, targetD) + 1;
     const minObserved = stats.minLength || 28;
     const safeEarlyDays = minObserved >= 25 ? Math.min(4, Math.max(0, minObserved - 22)) : 0;
@@ -1060,8 +1071,8 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
       return mk(
         'low',
         'early_cycle_regular',
-        'Early cycle day with consistent >=25d history and no fertile signs logged; still not guaranteed contraception.',
-        'روزهای ابتدایی چرخه با سابقه منظم و بدون علائم بارور؛ با این حال روش پیشگیری قطعی نیست.',
+        'Early cycle day with consistent >=25d history (6+ cycles) and no fertile signs logged; still not guaranteed contraception.',
+        'روزهای ابتدایی چرخه با سابقه منظم (۶+ چرخه) و بدون علائم بارور؛ با این حال روش پیشگیری قطعی نیست.',
       );
     }
     return mk(
