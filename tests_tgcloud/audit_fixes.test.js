@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import {
   predictCycle,
@@ -448,4 +451,32 @@ test('Item 8 (C3-b) — unrecognized slash command clears awaiting_bbt FSM state
     Object.assign(db, origDb);
     api.sendMessage = origSend;
   }
+});
+
+test('Item 9 (C6-b) — migration 0013 creates idx_periods_user_id and idx_daily_logs_user_id on fresh and seeded DBs', () => {
+  const migDir = path.resolve('migrations/sql');
+  const files = fs.readdirSync(migDir).filter((f) => f.endsWith('.sql')).sort();
+  assert(files.includes('0013_missing_user_id_indexes.sql'));
+
+  // Fresh DB
+  const fresh = new DatabaseSync(':memory:');
+  for (const f of files) fresh.exec(fs.readFileSync(path.join(migDir, f), 'utf8'));
+  const freshIdx = fresh.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'").all().map((r) => r.name);
+  assert(freshIdx.includes('idx_periods_user_id'));
+  assert(freshIdx.includes('idx_daily_logs_user_id'));
+
+  // Seeded DB (apply 0001..0012, seed rows, then apply 0013 twice for IF NOT EXISTS idempotency)
+  const seeded = new DatabaseSync(':memory:');
+  for (const f of files.filter((x) => x < '0013_')) seeded.exec(fs.readFileSync(path.join(migDir, f), 'utf8'));
+  seeded.prepare("INSERT INTO users (id, tg_id, tz, lang, created_at) VALUES (1, 1001, 'UTC', 'fa', '2026-01-01')").run();
+  seeded.prepare("INSERT INTO periods (user_id, start_date) VALUES (1, '2026-01-01')").run();
+  seeded.prepare("INSERT INTO daily_logs (user_id, log_date, bbt_temp) VALUES (1, '2026-01-05', '36.45')").run();
+  const mig13 = fs.readFileSync(path.join(migDir, '0013_missing_user_id_indexes.sql'), 'utf8');
+  seeded.exec(mig13);
+  seeded.exec(mig13); // idempotent
+  const seededIdx = seeded.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'").all().map((r) => r.name);
+  assert(seededIdx.includes('idx_periods_user_id'));
+  assert(seededIdx.includes('idx_daily_logs_user_id'));
+  assert.equal(seeded.prepare('SELECT COUNT(*) AS c FROM periods').get().c, 1);
+  assert.equal(seeded.prepare('SELECT COUNT(*) AS c FROM daily_logs').get().c, 1);
 });
