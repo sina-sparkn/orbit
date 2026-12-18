@@ -11,7 +11,19 @@ import {
   formatISODate,
 } from '../tgcloud/lib/cycle.js';
 import { buildRingModel } from '../tgcloud/lib/cycle_ring.js';
-import { formatHomeCard, formatStatusCard, formatStatusPhotoCaption } from '../tgcloud/lib/ui.js';
+import {
+  formatHomeCard,
+  formatStatusCard,
+  formatStatusPhotoCaption,
+} from '../tgcloud/lib/ui.js';
+import {
+  addHistoricalPeriod,
+  updatePeriod,
+  deletePeriod,
+  getUserPeriods,
+  resolvePeriodGap,
+} from '../tgcloud/lib/services.js';
+import { db } from 'sdk';
 import { generateCycleInsights } from '../tgcloud/lib/insights.js';
 import { COPY } from '../tgcloud/lib/strings.js';
 
@@ -295,4 +307,94 @@ test('Item 5 (C2-b) — warning suppression rules across pregnancy, 6wk postpart
   assert(!hcIds.includes('warning_short_cycles'));
   assert(!hcIds.includes('warning_frequent_spotting'));
   assert(hcIds.includes('warning_prolonged_bleeding'));
+});
+
+test('Item 6 (C1-a) — edit, delete, and insert-between recompute gap_status and preserve only unchanged boundaries', async () => {
+  const store = {
+    users: [{ id: 1, tgId: 1001, tz: 'UTC', lang: 'en', consentAt: '2025-01-01T00:00:00Z' }],
+    periods: [],
+  };
+  let nextId = 1;
+  const origDb = { select: db.select, insert: db.insert, update: db.update, delete: db.delete };
+  const match = (cond, row) => {
+    if (!cond) return true;
+    if (cond.op === 'eq') {
+      const k = cond.a?.name || cond.a;
+      const camel = k.replace(/_([a-z])/g, (_, ch) => ch.toUpperCase());
+      return row[k] === cond.b || row[camel] === cond.b;
+    }
+    if (cond.op === 'and') return (cond.args || cond.conditions || []).every((c) => match(c, row));
+    return true;
+  };
+  db.select = () => ({
+    from: (tbl) => ({
+      where: (cond) => ({
+        get: async () => (store[tbl._name] || []).find((r) => match(cond, r)),
+        all: async () => (store[tbl._name] || []).filter((r) => match(cond, r)),
+      }),
+      all: async () => [...(store[tbl._name] || [])],
+    }),
+  });
+  db.insert = (tbl) => ({
+    values: (vals) => ({
+      returning: () => ({
+        run: async () => {
+          const row = { id: nextId++, ...vals };
+          store[tbl._name].push(row);
+          return [row];
+        },
+      }),
+      run: async () => {
+        const row = { id: nextId++, ...vals };
+        store[tbl._name].push(row);
+        return { lastInsertRowid: row.id };
+      },
+    }),
+  });
+  db.update = (tbl) => ({
+    set: (patch) => ({
+      where: (cond) => ({
+        run: async () => {
+          for (const r of store[tbl._name] || []) if (match(cond, r)) Object.assign(r, patch);
+          return { rowsAffected: 1 };
+        },
+      }),
+    }),
+  });
+  db.delete = (tbl) => ({
+    where: (cond) => ({
+      run: async () => {
+        store[tbl._name] = (store[tbl._name] || []).filter((r) => !match(cond, r));
+        return { rowsAffected: 1 };
+      },
+    }),
+  });
+
+  try {
+    await addHistoricalPeriod(1, '2025-01-01', null, false, 'manual', '2025-12-01');
+    await addHistoricalPeriod(1, '2025-01-29', null, false, 'manual', '2025-12-01'); // 28
+    await addHistoricalPeriod(1, '2025-02-26', null, false, 'manual', '2025-12-01'); // 28
+    const pGap = await addHistoricalPeriod(1, '2025-04-23', null, false, 'manual', '2025-12-01'); // 56 (2x)
+    assert.equal((await getUserPeriods(1)).find((p) => p.id === pGap.id).gapStatus, 'pending');
+
+    // Answer none_missed -> editing unrelated note preserves answer
+    await resolvePeriodGap(store.users[0], pGap.id, 'none_missed');
+    await updatePeriod(1, pGap.id, { note: 'updated note' }, '2025-12-01');
+    assert.equal((await getUserPeriods(1)).find((p) => p.id === pGap.id).gapStatus, 'none_missed');
+
+    // Insert-between breaks the old boundary -> resets gapStatus on pGap
+    await addHistoricalPeriod(1, '2025-03-26', null, false, 'manual', '2025-12-01');
+    assert.equal((await getUserPeriods(1)).find((p) => p.id === pGap.id).gapStatus, null);
+
+    // Delete the middle period -> re-creates 56d gap -> marks pGap pending again
+    const mid = (await getUserPeriods(1)).find((p) => p.startDate === '2025-03-26');
+    await deletePeriod(1, mid.id);
+    assert.equal((await getUserPeriods(1)).find((p) => p.id === pGap.id).gapStatus, 'pending');
+
+    // Edit pGap startDate earlier to 28d -> gap disappears -> cleared to null
+    await updatePeriod(1, pGap.id, { startDate: '2025-03-26' }, '2025-12-01');
+    assert.equal((await getUserPeriods(1)).find((p) => p.id === pGap.id).gapStatus, null);
+  } finally {
+    Object.assign(db, origDb);
+  }
 });

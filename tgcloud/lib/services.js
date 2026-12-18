@@ -747,13 +747,9 @@ export async function logPeriodStart(user, startDate, options = {}) {
 
   let pendingGap = null;
   try {
-    const allPeriods = await getUserPeriods(user.id);
-    const detected = detectSuspiciousGaps(allPeriods, {
-      userTypicalLength: user.typicalCycleLength ?? null,
-    });
-    const matchGap = detected.find((g) => g.currStart === startDate && (!decodedNew.gapStatus));
+    const { detected } = await recomputeGapStatusesForUser(user.id, existing, user.typicalCycleLength ?? null);
+    const matchGap = detected.find((g) => g.currStart === startDate);
     if (matchGap) {
-      await db.update(periods).set({ gapStatus: 'pending' }).where(eq(periods.id, decodedNew.id)).run();
       decodedNew.gapStatus = 'pending';
       pendingGap = { ...matchGap, periodId: decodedNew.id };
     }
@@ -831,8 +827,62 @@ export async function logPeriodEnd(user, endDate, periodId = null, options = {})
   return { period: { ...target, endDate }, warning };
 }
 
+async function recomputeGapStatusesForUser(userId, previousPeriods = null, userTypicalLength = null) {
+  const prevSorted = Array.isArray(previousPeriods)
+    ? [...previousPeriods].sort((a, b) => a.startDate.localeCompare(b.startDate))
+    : [];
+  const prevBoundaryById = new Map();
+  for (let i = 0; i < prevSorted.length; i++) {
+    const curr = prevSorted[i];
+    const prev = i > 0 ? prevSorted[i - 1] : null;
+    if (curr.id != null) {
+      prevBoundaryById.set(curr.id, {
+        currStart: curr.startDate,
+        prevStart: prev ? prev.startDate : null,
+        gapStatus: curr.gapStatus || null,
+      });
+    }
+  }
+
+  const allPeriods = await getUserPeriods(userId);
+  const working = allPeriods.map((p) => ({ ...p }));
+
+  // 1. Reset gapStatus on any period whose immediate boundary pair changed
+  for (let i = 0; i < working.length; i++) {
+    const curr = working[i];
+    const prev = i > 0 ? working[i - 1] : null;
+    const before = prevBoundaryById.get(curr.id);
+    if (!before || !curr.gapStatus) continue;
+    const samePair =
+      before.currStart === curr.startDate &&
+      before.prevStart === (prev ? prev.startDate : null);
+    if (!samePair) {
+      await db.update(periods).set({ gapStatus: null }).where(eq(periods.id, curr.id)).run();
+      curr.gapStatus = null;
+    }
+  }
+
+  // 2. Re-detect suspicious gaps on the updated period list
+  const detected = detectSuspiciousGaps(working, { userTypicalLength });
+  const pendingCurrSet = new Set(detected.map((g) => g.currStart));
+
+  for (const p of working) {
+    if (p.gapStatus === 'pending' && !pendingCurrSet.has(p.startDate)) {
+      await db.update(periods).set({ gapStatus: null }).where(eq(periods.id, p.id)).run();
+      p.gapStatus = null;
+    } else if (!p.gapStatus && pendingCurrSet.has(p.startDate)) {
+      await db.update(periods).set({ gapStatus: 'pending' }).where(eq(periods.id, p.id)).run();
+      p.gapStatus = 'pending';
+    }
+  }
+
+  return { allPeriods: working, detected };
+}
+
 export async function deletePeriod(userId, periodId) {
+  const prevPeriods = await getUserPeriods(userId);
   await db.delete(periods).where(and(eq(periods.userId, userId), eq(periods.id, periodId))).run();
+  await recomputeGapStatusesForUser(userId, prevPeriods);
   await syncUserApproxFlag(userId);
   await syncUserRelayIfEnabled(userId);
 }
@@ -890,11 +940,14 @@ export async function updatePeriod(userId, periodId, updates, todayISO = null) {
     }
   }
 
+  const prevSnapshot = allPeriods.map((p) => ({ ...p }));
   const encodedPatch = await encodePeriodFields(userId, plainPatch);
   await db.update(periods).set(encodedPatch).where(and(eq(periods.userId, userId), eq(periods.id, periodId))).run();
+  await recomputeGapStatusesForUser(userId, prevSnapshot);
   await syncUserApproxFlag(userId);
   await syncUserRelayIfEnabled(userId);
-  return { ...existing, ...plainPatch };
+  const refreshed = await getPeriodById(userId, periodId);
+  return refreshed || { ...existing, ...plainPatch };
 }
 
 export async function addHistoricalPeriod(
@@ -943,16 +996,7 @@ export async function addHistoricalPeriod(
   const decodedNew = await decodePeriodRow(res[0], userId);
 
   try {
-    const allPeriods = await getUserPeriods(userId);
-    const detected = detectSuspiciousGaps(allPeriods);
-    for (const g of detected) {
-      if (g.periodId && (g.currStart === startDate || g.prevStart === startDate)) {
-        const targetPeriod = allPeriods.find((p) => p.id === g.periodId);
-        if (targetPeriod && !targetPeriod.gapStatus) {
-          await db.update(periods).set({ gapStatus: 'pending' }).where(eq(periods.id, targetPeriod.id)).run();
-        }
-      }
-    }
+    await recomputeGapStatusesForUser(userId, existing);
   } catch {
     // Non-blocking
   }
