@@ -49,6 +49,9 @@ import {
   sexActivityKeyboard,
   partnerCodePromptKeyboard,
   calendarKeyboard,
+  bbtInputKeyboard,
+  tempDisturbanceKeyboard,
+  lhResultKeyboard,
   cycleLengthKeyboard,
   citySelectionKeyboard,
   confirmationKeyboard,
@@ -103,6 +106,9 @@ import {
   formatEnergyLabel,
   formatSkinLabel,
   formatSexLabel,
+  formatTempDisturbanceLabel,
+  formatLhLabel,
+  formatBbtDisplay,
   toPersianDigits,
   mergeFeelMaskIntoSymptoms,
 } from '../lib/i18n.js';
@@ -846,6 +852,114 @@ export default async function (callbackQuery, ctx) {
       return;
     }
 
+    if (data.startsWith('log_bbt:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(8);
+      const currentLog = await getDailyLog(user.id, logDate);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.bbtPrompt(dStr),
+        bbtInputKeyboard(logDate, currentLog?.bbtTemp ?? null, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('log_bbt_prompt:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(15);
+      await setFsm(user, 'awaiting_bbt', { logDate });
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.bbtPrompt(dStr),
+        {
+          inline_keyboard: [
+            [inlineBtn(isFa ? 'انصراف' : 'Cancel', { callbackData: `log_open:${logDate}`, style: 'danger', icon: 'cross' })],
+          ],
+        },
+      );
+      return;
+    }
+
+    if (data.startsWith('logbbt_')) {
+      const parts = data.slice(7).split('_');
+      const logDate = parts[0];
+      const rawVal = parts[1];
+      const bbtTemp = rawVal === 'clear' ? null : Number(rawVal);
+      await upsertDailyLog(user, logDate, { bbtTemp });
+      const currentLog = await getDailyLog(user.id, logDate);
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(
+        callbackQuery.id,
+        bbtTemp === null
+          ? (isFa ? 'دما پاک شد' : 'Temperature cleared')
+          : `${formatBbtDisplay(bbtTemp, lang)} ✅`,
+      );
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
+    if (data.startsWith('log_tdist:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(10);
+      const currentLog = await getDailyLog(user.id, logDate);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.tempDisturbancePrompt(dStr),
+        tempDisturbanceKeyboard(logDate, currentLog?.tempDisturbance, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('logdist_')) {
+      const parts = data.slice(8).split('_');
+      const logDate = parts[0];
+      const distKey = parts.slice(1).join('_');
+      await upsertDailyLog(user, logDate, { tempDisturbance: distKey });
+      const currentLog = await getDailyLog(user.id, logDate);
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(callbackQuery.id, `${formatTempDisturbanceLabel(distKey, lang)} ✅`);
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
+    if (data.startsWith('log_lh:')) {
+      await answerCb(callbackQuery.id);
+      const logDate = data.slice(7);
+      const currentLog = await getDailyLog(user.id, logDate);
+      const dStr = formatLocalizedDate(logDate, lang, true);
+      await safeEditOrSend(
+        chatId,
+        messageId,
+        copy.lhPrompt(dStr),
+        lhResultKeyboard(logDate, currentLog?.lhResult, lang),
+      );
+      return;
+    }
+
+    if (data.startsWith('loglh_')) {
+      const parts = data.slice(6).split('_');
+      const logDate = parts[0];
+      const rawVal = parts[1];
+      const lhResult = rawVal === 'clear' ? null : rawVal;
+      await upsertDailyLog(user, logDate, { lhResult });
+      const currentLog = await getDailyLog(user.id, logDate);
+      const card = formatDailyLogCard(logDate, currentLog, lang);
+      await answerCb(
+        callbackQuery.id,
+        lhResult === null
+          ? (isFa ? 'نتیجه LH پاک شد' : 'LH result cleared')
+          : `${formatLhLabel(lhResult, lang)} ✅`,
+      );
+      await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
+      return;
+    }
+
     if (data.startsWith('log_note_prompt:')) {
       await answerCb(callbackQuery.id);
       const logDate = data.slice(16);
@@ -867,12 +981,16 @@ export default async function (callbackQuery, ctx) {
       await clearFsm(user);
       await answerCb(callbackQuery.id, isFa ? 'ذخیره شد ✅' : 'Daily log saved ✅');
       const todayStr = getUserToday(user);
-      const periodsList = await getUserPeriods(user.id);
-      const todayLog = await getDailyLog(user.id, todayStr);
+      const [periodsList, todayLog, dailyLogs] = await Promise.all([
+        getUserPeriods(user.id),
+        getDailyLog(user.id, todayStr),
+        getUserDailyLogs(user.id),
+      ]);
       const prefix = `✅ <b>${isFa ? 'گزارش روزانه ذخیره شد' : 'Daily log saved'}</b>`;
       await sendHome(chatId, user, periodsList, todayLog, todayStr, {
         prefix,
         sourceMessage: callbackQuery.message,
+        dailyLogs,
       });
       return;
     }
@@ -884,10 +1002,14 @@ export default async function (callbackQuery, ctx) {
       await clearFsm(user);
       await answerCb(callbackQuery.id);
       const todayStr = getUserToday(user);
-      const periodsList = await getUserPeriods(user.id);
-      const todayLog = await getDailyLog(user.id, todayStr);
+      const [periodsList, todayLog, dailyLogs] = await Promise.all([
+        getUserPeriods(user.id),
+        getDailyLog(user.id, todayStr),
+        getUserDailyLogs(user.id),
+      ]);
       await sendHome(chatId, user, periodsList, todayLog, todayStr, {
         sourceMessage: callbackQuery.message,
+        dailyLogs,
       });
       return;
     }
@@ -934,10 +1056,14 @@ export default async function (callbackQuery, ctx) {
 
     if (data === 'menu:status') {
       await answerCb(callbackQuery.id);
-      const periodsList = await getUserPeriods(user.id);
+      const [periodsList, dailyLogs] = await Promise.all([
+        getUserPeriods(user.id),
+        getUserDailyLogs(user.id),
+      ]);
       const todayStr = getUserToday(user);
       await sendCycleStatusScreen(chatId, user, periodsList, todayStr, {
         sourceMessage: callbackQuery.message,
+        dailyLogs,
       });
       return;
     }

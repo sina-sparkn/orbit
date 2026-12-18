@@ -29,8 +29,57 @@ import { cancelSchedule, syncSchedule } from './relay.js';
 import { getDefaultRemindTime } from './reminders.js';
 
 const VALID_FLOWS = new Set(['spotting', 'light', 'medium', 'heavy']);
+export const VALID_TEMP_DISTURBANCES = new Set(['none', 'illness', 'alcohol', 'poor_sleep', 'late_time']);
+export const VALID_LH_RESULTS = new Set(['positive', 'negative']);
 const MAX_NOTE_LENGTH = 500;
 const MAX_PENDING_CANCEL_ATTEMPTS = 25;
+
+const DIGIT_MAP = {
+  '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4',
+  '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9',
+  '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+  '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+};
+
+/**
+ * Normalizes BBT temperature input (°C or °F, ASCII or Persian/Arabic digits) to °C rounded to 0.01.
+ * Sensiplan shift thresholds require Celsius. Returns null when input is null/empty.
+ */
+export function normalizeBbtToCelsius(rawInput) {
+  if (rawInput === null || rawInput === undefined || rawInput === '') return null;
+  let numVal;
+  let explicitFahrenheit = false;
+  let explicitCelsius = false;
+
+  if (typeof rawInput === 'number') {
+    numVal = rawInput;
+  } else {
+    let s = String(rawInput).trim().replace(/[۰-۹٠-٩]/g, (ch) => DIGIT_MAP[ch] || ch);
+    s = s.replace(/[٫,]/g, '.').toUpperCase();
+    explicitFahrenheit = /°?\s*F$/.test(s);
+    explicitCelsius = /°?\s*C$/.test(s);
+    s = s.replace(/°?\s*[CF]$/, '').trim();
+    if (!/^-?\d+(\.\d+)?$/.test(s)) {
+      throw new DomainError(ERROR_CODES.INVALID_INPUT, 'BBT must be a valid temperature number in °C or °F.');
+    }
+    numVal = Number(s);
+  }
+
+  if (!Number.isFinite(numVal)) {
+    throw new DomainError(ERROR_CODES.INVALID_INPUT, 'BBT must be a valid temperature number.');
+  }
+
+  let celsius = numVal;
+  if (explicitFahrenheit || (!explicitCelsius && numVal >= 85 && numVal <= 112)) {
+    celsius = (numVal - 32) * (5 / 9);
+  }
+
+  const rounded = Math.round(celsius * 100) / 100;
+  if (rounded < 34.0 || rounded > 42.0) {
+    throw new DomainError(ERROR_CODES.INVALID_INPUT, 'BBT must be between 34.0°C and 42.0°C (93.2°F–107.6°F).');
+  }
+  return rounded;
+}
 
 function assertValidISODate(dateStr, label = 'Date') {
   if (!parseStrictISODate(dateStr)) {
@@ -334,12 +383,32 @@ async function encodeDailyLogFields(userId, fields) {
   if (out.energyLevel !== undefined && out.energyLevel !== null) out.energyLevel = await encryptField(out.energyLevel, null, aad);
   if (out.skinCondition !== undefined && out.skinCondition !== null) out.skinCondition = await encryptField(out.skinCondition, null, aad);
   if (out.pmsSymptoms !== undefined) out.pmsSymptoms = await encryptJson(out.pmsSymptoms, null, aad);
+  if (out.bbtTemp !== undefined && out.bbtTemp !== null) {
+    out.bbtTemp = await encryptField(Number(out.bbtTemp).toFixed(2), null, aad);
+  }
+  if (out.tempDisturbance !== undefined && out.tempDisturbance !== null) {
+    out.tempDisturbance = await encryptField(out.tempDisturbance, null, aad);
+  }
+  if (out.lhResult !== undefined && out.lhResult !== null) {
+    out.lhResult = await encryptField(out.lhResult, null, aad);
+  }
   return out;
+}
+
+function parseDecryptedTemp(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? Math.round(num * 100) / 100 : null;
 }
 
 async function decodeDailyLogRow(row, userId) {
   if (!row) return row;
-  if (!(await hasEncryptionKey())) return row;
+  if (!(await hasEncryptionKey())) {
+    return {
+      ...row,
+      bbtTemp: parseDecryptedTemp(row.bbtTemp),
+    };
+  }
   const aad = `daily_logs:${userId}`;
   return {
     ...row,
@@ -354,6 +423,9 @@ async function decodeDailyLogRow(row, userId) {
     energyLevel: await decryptField(row.energyLevel, null, aad),
     skinCondition: await decryptField(row.skinCondition, null, aad),
     pmsSymptoms: await decryptJson(row.pmsSymptoms, null, aad),
+    bbtTemp: parseDecryptedTemp(await decryptField(row.bbtTemp, null, aad)),
+    tempDisturbance: await decryptField(row.tempDisturbance, null, aad),
+    lhResult: await decryptField(row.lhResult, null, aad),
   };
 }
 
@@ -434,7 +506,10 @@ export async function migrateUserHealthRecords(userId) {
       (l.energyLevel && !isEncryptedValue(l.energyLevel)) ||
       (l.skinCondition && !isEncryptedValue(l.skinCondition)) ||
       (l.symptoms !== null && l.symptoms !== undefined && !isEncryptedValue(l.symptoms)) ||
-      (l.pmsSymptoms !== null && l.pmsSymptoms !== undefined && !isEncryptedValue(l.pmsSymptoms));
+      (l.pmsSymptoms !== null && l.pmsSymptoms !== undefined && !isEncryptedValue(l.pmsSymptoms)) ||
+      (l.bbtTemp !== null && l.bbtTemp !== undefined && !isEncryptedValue(l.bbtTemp)) ||
+      (l.tempDisturbance && !isEncryptedValue(l.tempDisturbance)) ||
+      (l.lhResult && !isEncryptedValue(l.lhResult));
     if (!needs) continue;
     const plain = await decodeDailyLogRow(l, userId);
     const encoded = await encodeDailyLogFields(userId, {
@@ -449,6 +524,9 @@ export async function migrateUserHealthRecords(userId) {
       energyLevel: plain.energyLevel,
       skinCondition: plain.skinCondition,
       pmsSymptoms: plain.pmsSymptoms ?? [],
+      bbtTemp: plain.bbtTemp ?? null,
+      tempDisturbance: plain.tempDisturbance ?? null,
+      lhResult: plain.lhResult ?? null,
     });
     const verified = await decodeDailyLogRow({ ...l, ...encoded }, userId);
     if (verified.logDate !== plain.logDate || verified.note !== plain.note || verified.flow !== plain.flow) {
@@ -530,8 +608,13 @@ async function syncUserRelayIfEnabled(userOrId) {
       : await db.select().from(users).where(eq(users.id, userOrId)).get();
     const user = await decodeUserRow(rawUser);
     if (user?.pushOn) {
-      const allPeriods = await getUserPeriods(user.id);
-      const prediction = allPeriods.length > 0 ? predictCycleForUser(allPeriods, user) : null;
+      const [allPeriods, allLogs] = await Promise.all([
+        getUserPeriods(user.id),
+        getUserDailyLogs(user.id),
+      ]);
+      const prediction = allPeriods.length > 0
+        ? predictCycleForUser(allPeriods, user, null, { dailyLogs: allLogs })
+        : null;
       await syncSchedule(user, prediction);
     }
   } catch {
@@ -835,6 +918,33 @@ export async function upsertDailyLog(user, logDate, data, options = {}) {
     ? (data.note === null ? null : String(data.note).trim().slice(0, MAX_NOTE_LENGTH))
     : undefined;
 
+  const rawTempInput = data.bbtTemp !== undefined ? data.bbtTemp : data.bbt;
+  const cleanBbt = rawTempInput !== undefined ? normalizeBbtToCelsius(rawTempInput) : undefined;
+  let cleanTempDist = undefined;
+  if (data.tempDisturbance !== undefined) {
+    if (data.tempDisturbance === null || data.tempDisturbance === '') {
+      cleanTempDist = null;
+    } else {
+      const td = String(data.tempDisturbance).toLowerCase();
+      if (!VALID_TEMP_DISTURBANCES.has(td)) {
+        throw new DomainError(ERROR_CODES.INVALID_INPUT, 'Invalid temperature disturbance value.');
+      }
+      cleanTempDist = td === 'none' ? null : td;
+    }
+  }
+  let cleanLh = undefined;
+  if (data.lhResult !== undefined) {
+    if (data.lhResult === null || data.lhResult === '') {
+      cleanLh = null;
+    } else {
+      const lh = String(data.lhResult).toLowerCase();
+      if (!VALID_LH_RESULTS.has(lh)) {
+        throw new DomainError(ERROR_CODES.INVALID_INPUT, 'LH test result must be positive or negative.');
+      }
+      cleanLh = lh;
+    }
+  }
+
   const existing = await getDailyLog(user.id, logDate);
   if (existing) {
     const plainPatch = {};
@@ -848,6 +958,9 @@ export async function upsertDailyLog(user, logDate, data, options = {}) {
     if (data.energyLevel !== undefined) plainPatch.energyLevel = data.energyLevel;
     if (data.skinCondition !== undefined) plainPatch.skinCondition = data.skinCondition;
     if (data.pmsSymptoms !== undefined) plainPatch.pmsSymptoms = data.pmsSymptoms;
+    if (cleanBbt !== undefined) plainPatch.bbtTemp = cleanBbt;
+    if (cleanTempDist !== undefined) plainPatch.tempDisturbance = cleanTempDist;
+    if (cleanLh !== undefined) plainPatch.lhResult = cleanLh;
 
     if (Object.keys(plainPatch).length > 0) {
       const encodedPatch = await encodeDailyLogFields(user.id, plainPatch);
@@ -869,6 +982,9 @@ export async function upsertDailyLog(user, logDate, data, options = {}) {
     energyLevel: data.energyLevel || null,
     skinCondition: data.skinCondition || null,
     pmsSymptoms: data.pmsSymptoms || [],
+    bbtTemp: cleanBbt !== undefined ? cleanBbt : null,
+    tempDisturbance: cleanTempDist !== undefined ? cleanTempDist : null,
+    lhResult: cleanLh !== undefined ? cleanLh : null,
   };
 
   const encodedInsert = await encodeDailyLogFields(user.id, plainInsert);
@@ -940,6 +1056,9 @@ export async function exportUserData(user, options = {}) {
       energyLevel: l.energyLevel || null,
       skinCondition: l.skinCondition || null,
       pmsSymptoms: l.pmsSymptoms || [],
+      bbtTemp: l.bbtTemp ?? null,
+      tempDisturbance: l.tempDisturbance || null,
+      lhResult: l.lhResult || null,
     })),
   };
 }

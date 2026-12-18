@@ -459,6 +459,24 @@ export const COPY = {
     get postpartumInvalid() {
       return `${ce('cross')} Please use <code>YYYY-MM-DD</code> format.\n<i>Example:</i> <code>2026-11-01</code>`;
     },
+    bbtPrompt: (dateDisplay) =>
+      `${ce('fluid')} <b>Log Basal Body Temperature (BBT)</b> · ${dateDisplay}\n` +
+      `${CARD_DIVIDER}\n` +
+      `Pick a value below or send your morning temperature in <b>°C</b> (e.g. <code>36.45</code>) or <b>°F</b> (e.g. <code>97.6F</code> — auto-converted to °C).\n` +
+      `<i>Tip: Use the Temp Factor button if sleep, illness, alcohol, or wake time differed today.</i>`,
+    get bbtInvalid() {
+      return `${ce('cross')} Please send a valid temperature between <b>34.0–42.0°C</b> (or <b>93.2–107.6°F</b>), e.g. <code>36.45</code> or <code>97.6F</code>.`;
+    },
+    tempDisturbancePrompt: (dateDisplay) =>
+      `${ce('warning')} <b>Temperature Disturbance Factor</b> · ${dateDisplay}\n` +
+      `${CARD_DIVIDER}\n` +
+      `Did anything affect today's waking temperature?\n` +
+      `<i>Marked readings are safely excluded from Sensiplan temperature-shift detection.</i>`,
+    lhPrompt: (dateDisplay) =>
+      `${ce('search')} <b>Ovulation / LH Test Result</b> · ${dateDisplay}\n` +
+      `${CARD_DIVIDER}\n` +
+      `Record today's LH strip result.\n` +
+      `<i>A positive surge estimates ovulation within ~12–36 hours, though LH alone cannot confirm post-ovulatory infertility.</i>`,
   },
   fa: {
     get welcomeBanner() {
@@ -750,6 +768,24 @@ export const COPY = {
     get postpartumInvalid() {
       return `${ce('cross')} لطفاً فرمت <code>YYYY-MM-DD</code> وارد کنید.\n<i>نمونه:</i> <code>2026-11-01</code>`;
     },
+    bbtPrompt: (dateDisplay) =>
+      `${ce('fluid')} <b>ثبت دمای پایه بدن (BBT)</b> · ${dateDisplay}\n` +
+      `${CARD_DIVIDER}\n` +
+      `دمای صبحگاهی را از گزینه‌ها انتخاب کنید یا به <b>سانتی‌گراد</b> (مثلاً <code>36.45</code>) یا <b>فارنهایت</b> (مثلاً <code>97.6F</code>) بفرستید؛ سیستم به‌طور خودکار به °C تبدیل می‌کند.\n` +
+      `<i>نکته: اگر کم‌خوابی، بیماری یا ساعت متفاوت داشتید، از گزینه «اختلال دما» آن را علامت بزنید.</i>`,
+    get bbtInvalid() {
+      return `${ce('cross')} لطفاً دمای معتبر بین <b>۳۴٫۰ تا ۴۲٫۰ درجه سانتی‌گراد</b> (یا <b>۹۳٫۲ تا ۱۰۷٫۶ فارنهایت</b>) ارسال کنید؛ مثلاً <code>36.45</code> یا <code>97.6F</code>.`;
+    },
+    tempDisturbancePrompt: (dateDisplay) =>
+      `${ce('warning')} <b>عامل اختلال دما</b> · ${dateDisplay}\n` +
+      `${CARD_DIVIDER}\n` +
+      `آیا دمای صبحگاهی امروز تحت‌تأثیر عاملی قرار گرفته است؟\n` +
+      `<i>دماهای دارای اختلال مطابق قواعد Sensiplan از ارزیابی جهش دما کنار گذاشته می‌شوند.</i>`,
+    lhPrompt: (dateDisplay) =>
+      `${ce('search')} <b>نتیجه تست تخمک‌گذاری (LH)</b> · ${dateDisplay}\n` +
+      `${CARD_DIVIDER}\n` +
+      `نتیجه تست LH امروز را ثبت کنید.\n` +
+      `<i>تست مثبت معمولاً نشان‌دهنده تخمک‌گذاری طی حدود ۱۲ تا ۳۶ ساعت است، اما به‌تنهایی فاز نابارور پس از تخمک‌گذاری را تأیید نمی‌کند.</i>`,
   },
 };
 

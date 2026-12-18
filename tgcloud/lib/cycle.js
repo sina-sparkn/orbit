@@ -696,6 +696,25 @@ function buildConfidenceAssessment(stats, hasApproximate) {
 const FERTILE_MUCUS_PEAK = new Set(['egg_white', 'watery', 'fertile', 'slippery', 'wet']);
 const FERTILE_MUCUS_ANY = new Set(['egg_white', 'watery', 'fertile', 'slippery', 'wet', 'creamy']);
 
+function findLatestLhPositiveInCycle(dailyLogs, cycleStartDate, upToDate) {
+  if (!Array.isArray(dailyLogs) || dailyLogs.length === 0 || !cycleStartDate || !upToDate) {
+    return null;
+  }
+  const startIso = formatISODate(cycleStartDate);
+  const endIso = formatISODate(upToDate);
+  let latestIso = null;
+  for (const log of dailyLogs) {
+    if (!log || !log.logDate) continue;
+    const dIso = formatISODate(log.logDate);
+    if (!dIso || dIso < startIso || dIso > endIso) continue;
+    const lh = String(log.lhResult ?? log.lhTest ?? log.lh ?? '').toLowerCase();
+    if (lh === 'positive' || lh === 'pos' || lh === '+') {
+      if (!latestIso || dIso > latestIso) latestIso = dIso;
+    }
+  }
+  return latestIso ? parseISODate(latestIso) : null;
+}
+
 function findRecentLogSignals(dailyLogs, targetDate) {
   if (!Array.isArray(dailyLogs) || dailyLogs.length === 0 || !targetDate) {
     return { fertileMucusToday: false, peakMucusToday: false, recentPositiveLh: false };
@@ -1151,10 +1170,37 @@ export function predictCycle(periodsInput, options = {}) {
     fertileRange = { start: fStart, end: fEnd };
   }
 
+  const todayUtc = parseISODate(formatISODate(today));
+  let lhPositiveDate = null;
+
+  if (!suppressOvulationAndFertility) {
+    lhPositiveDate = findLatestLhPositiveInCycle(dailyLogs, lastStart, todayUtc);
+    if (lhPositiveDate && lhPositiveDate.getTime() < addDays(nextPeriodStart, -1).getTime()) {
+      const maxOvEnd = addDays(nextPeriodStart, -1);
+      let lhOvStart = lhPositiveDate;
+      let lhOvEnd = addDays(lhPositiveDate, 2);
+      if (lhOvEnd.getTime() > maxOvEnd.getTime()) lhOvEnd = maxOvEnd;
+      if (lhOvStart.getTime() <= lastStart.getTime()) lhOvStart = addDays(lastStart, 1);
+      if (lhOvEnd.getTime() < lhOvStart.getTime()) lhOvEnd = lhOvStart;
+      let lhOvPoint = addDays(lhPositiveDate, 1);
+      if (lhOvPoint.getTime() > lhOvEnd.getTime()) lhOvPoint = lhOvEnd;
+      if (lhOvPoint.getTime() < lhOvStart.getTime()) lhOvPoint = lhOvStart;
+
+      ovulationPoint = lhOvPoint;
+      ovulationRange = { start: lhOvStart, end: lhOvEnd };
+
+      let lhFStart = addDays(lhPositiveDate, -1);
+      let lhFEnd = addDays(lhOvEnd, 1);
+      if (lhFStart.getTime() <= lastStart.getTime()) lhFStart = addDays(lastStart, 1);
+      if (lhFEnd.getTime() >= nextPeriodStart.getTime()) lhFEnd = addDays(nextPeriodStart, -1);
+      if (lhFEnd.getTime() < lhFStart.getTime()) lhFEnd = lhFStart;
+      fertileRange = { start: lhFStart, end: lhFEnd };
+    }
+  }
+
   // Late evaluation
   let isLate = false;
   let daysLate = 0;
-  const todayUtc = parseISODate(formatISODate(today));
   if (todayUtc.getTime() > nextPeriodEnd.getTime()) {
     isLate = true;
     daysLate = diffDays(nextPeriodEnd, todayUtc);
@@ -1238,6 +1284,8 @@ export function predictCycle(periodsInput, options = {}) {
     periodIntervalMethod: periodInterval.method,
     ovulationIntervalMethod: ovulationInterval ? ovulationInterval.method : null,
     quantiles: { low: quantileLow, high: quantileHigh },
+    lhSurgeDetected: Boolean(lhPositiveDate),
+    lhPositiveDate: lhPositiveDate ? formatISODate(lhPositiveDate) : null,
     ovulationSpreadDays: ovulationRange && ovulationPoint
       ? {
           lower: diffDays(ovulationRange.start, ovulationPoint),

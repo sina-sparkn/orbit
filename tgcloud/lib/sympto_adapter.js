@@ -153,13 +153,19 @@ export function buildDripDaysFromOrbit(periodsList = [], dailyLogsList = []) {
         ? log.temperature
         : log.temperature && typeof log.temperature.value === 'number'
           ? log.temperature.value
-          : typeof log.bbt === 'number'
-            ? log.bbt
-            : null;
+          : typeof log.bbtTemp === 'number'
+            ? log.bbtTemp
+            : typeof log.bbt === 'number'
+              ? log.bbt
+              : null;
+    const isDisturbed =
+      Boolean(log.temperature?.exclude) ||
+      Boolean(log.tempDisturbed || log.temperatureDisturbed) ||
+      (Boolean(log.tempDisturbance) && log.tempDisturbance !== 'none');
     if (tempVal !== null && Number.isFinite(tempVal)) {
       day.temperature = {
         value: tempVal,
-        exclude: Boolean(log.temperature?.exclude),
+        exclude: isDisturbed,
       };
     }
 

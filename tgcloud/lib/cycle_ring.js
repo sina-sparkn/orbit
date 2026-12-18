@@ -17,7 +17,7 @@ const PHASE_KEY_MAP = {
  * Builds the pure cycle ring view-model for a tracking user.
  * @returns {object|null} { cycleDay, cycleLen, periodLen, fertile: { startDay, endDay }, ovulationDay, nextPeriodInDays, isLate, phaseKey, ... }
  */
-export function buildRingModel(user, periodsList, todayStr) {
+export function buildRingModel(user, periodsList, todayStr, options = {}) {
   if (!Array.isArray(periodsList) || periodsList.length === 0) return null;
 
   const sorted = [...periodsList]
@@ -43,6 +43,7 @@ export function buildRingModel(user, periodsList, todayStr) {
     isApproximate: Boolean(user?.isApproximatePeriod),
     lutealDays: user?.lutealPhaseLength,
     periodFrequency: user?.periodFrequency ?? null,
+    dailyLogs: options.dailyLogs ?? null,
   });
 
   const lastPeriod = sorted[sorted.length - 1];

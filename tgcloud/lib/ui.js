@@ -45,6 +45,9 @@ import {
   formatSkinLabel,
   formatSexLabel,
   formatPmsList,
+  formatTempDisturbanceLabel,
+  formatLhLabel,
+  formatBbtDisplay,
   formatConfidenceLabel,
   formatFertilityLevelLabel,
   formatCyclePhase,
@@ -294,17 +297,18 @@ export async function sendHome(
   periodsList,
   todayLog,
   todayStr,
-  { prefix = '', sourceMessage = null } = {},
+  { prefix = '', sourceMessage = null, dailyLogs = null } = {},
 ) {
   const effectiveTodayStr = todayStr || getUserToday(user);
   if (canRenderCycleRing(user, periodsList)) {
     return await sendCycleStatusScreen(chatId, user, periodsList, effectiveTodayStr, {
       sourceMessage,
       prefix,
+      dailyLogs,
     });
   }
   const activePeriod = getActivePeriodFromList(periodsList, effectiveTodayStr);
-  const card = formatHomeCard(user, periodsList, todayLog, effectiveTodayStr);
+  const card = formatHomeCard(user, periodsList, todayLog, effectiveTodayStr, dailyLogs);
   const text = prefix ? `${prefix}\n${SECTION_DIVIDER}\n${card.text}` : card.text;
   if (sourceMessage) {
     await safeShowScreen(chatId, sourceMessage, text, card.reply_markup);
@@ -321,7 +325,7 @@ export async function sendHome(
 
 // --- CARD RENDERERS (Pure functions returning { text, reply_markup }) ---
 
-export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr = null) {
+export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr = null, dailyLogs = null) {
   const lang = user?.lang === 'en' ? 'en' : 'fa';
   const isFa = lang === 'fa';
   const effectiveTodayStr = todayStr || getUserToday(user);
@@ -446,7 +450,7 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
     });
   } else {
     const today = parseISODate(effectiveTodayStr);
-    pred = predictCycleForUser(periodsList, user, effectiveTodayStr);
+    pred = predictCycleForUser(periodsList, user, effectiveTodayStr, { dailyLogs });
     const sortedPeriods = [...periodsList].sort((a, b) => a.startDate.localeCompare(b.startDate));
     const lastPeriod = sortedPeriods[sortedPeriods.length - 1];
     const cycleDay = getCycleDay(lastPeriod.startDate, today);
@@ -547,6 +551,15 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
   if (todayLog?.sexActivity) {
     logLines.push(`<b>${isFa ? 'رابطه' : 'Sex life'}:</b> ${escapeHtml(formatSexLabel(todayLog.sexActivity, lang))}`);
   }
+  if (todayLog?.bbtTemp != null) {
+    const distSuffix = todayLog?.tempDisturbance && todayLog.tempDisturbance !== 'none'
+      ? ` (${escapeHtml(formatTempDisturbanceLabel(todayLog.tempDisturbance, lang))})`
+      : '';
+    logLines.push(`<b>${isFa ? 'دمای پایه' : 'BBT'}:</b> ${escapeHtml(formatBbtDisplay(todayLog.bbtTemp, lang))}${distSuffix}`);
+  }
+  if (todayLog?.lhResult) {
+    logLines.push(`<b>${isFa ? 'تست LH' : 'LH Test'}:</b> ${escapeHtml(formatLhLabel(todayLog.lhResult, lang))}`);
+  }
   if (todayLog?.note) {
     logLines.push(`<b>${isFa ? 'یادداشت' : 'Note'}:</b> <i>"${escapeHtml(todayLog.note)}"</i>`);
   }
@@ -633,6 +646,19 @@ export function formatDailyLogCard(logDate, log, lang = 'fa', options = {}) {
   }
   if (log?.sexActivity) {
     lines.push(`<b>${isFa ? 'رابطه جنسی' : 'Sex life'}:</b> ${escapeHtml(formatSexLabel(log.sexActivity, lang))}`);
+  }
+  if (log?.bbtTemp != null) {
+    const distNote = log?.tempDisturbance && log.tempDisturbance !== 'none'
+      ? (isFa
+          ? ` · <i>اختلال: ${escapeHtml(formatTempDisturbanceLabel(log.tempDisturbance, lang))} (حذف از جهش دما)</i>`
+          : ` · <i>Disturbed: ${escapeHtml(formatTempDisturbanceLabel(log.tempDisturbance, lang))} (excluded)</i>`)
+      : '';
+    lines.push(`<b>${isFa ? 'دمای پایه (BBT)' : 'Basal Temp (BBT)'}:</b> ${escapeHtml(formatBbtDisplay(log.bbtTemp, lang))}${distNote}`);
+  } else if (log?.tempDisturbance && log.tempDisturbance !== 'none') {
+    lines.push(`<b>${isFa ? 'اختلال دما' : 'Temp Factor'}:</b> ${escapeHtml(formatTempDisturbanceLabel(log.tempDisturbance, lang))}`);
+  }
+  if (log?.lhResult) {
+    lines.push(`<b>${isFa ? 'تست تخمک‌گذاری (LH)' : 'LH Test'}:</b> ${escapeHtml(formatLhLabel(log.lhResult, lang))}`);
   }
 
   const sections = [
@@ -838,7 +864,7 @@ export function formatPeriodDeleteConfirmCard(period, lang = 'fa') {
   };
 }
 
-export function formatStatusCard(user, periodsList = [], todayStr = null) {
+export function formatStatusCard(user, periodsList = [], todayStr = null, dailyLogs = null) {
   const lang = user?.lang === 'en' ? 'en' : 'fa';
   const isFa = lang === 'fa';
   const mode = user?.mode || (user?.isPregnant ? 'pregnancy' : 'tracking');
@@ -945,7 +971,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null) {
 
   const effectiveTodayStr = todayStr || getUserToday(user);
   const today = parseISODate(effectiveTodayStr);
-  const pred = predictCycleForUser(periodsList, user, effectiveTodayStr);
+  const pred = predictCycleForUser(periodsList, user, effectiveTodayStr, { dailyLogs });
 
   const sortedPeriods = [...periodsList].sort((a, b) => a.startDate.localeCompare(b.startDate));
   const lastPeriod = sortedPeriods[sortedPeriods.length - 1];
@@ -1079,12 +1105,12 @@ export function formatStatusCard(user, periodsList = [], todayStr = null) {
   });
 }
 
-export function formatStatusView(user, periodsList = [], todayStr = null) {
+export function formatStatusView(user, periodsList = [], todayStr = null, dailyLogs = null) {
   const lang = user?.lang === 'en' ? 'en' : 'fa';
   const isFa = lang === 'fa';
   const effectiveTodayStr = todayStr || getUserToday(user);
   const activePeriod = getActivePeriodFromList(periodsList, effectiveTodayStr);
-  let text = formatStatusCard(user, periodsList, effectiveTodayStr);
+  let text = formatStatusCard(user, periodsList, effectiveTodayStr, dailyLogs);
 
   if (periodsList && periodsList.length > 0) {
     const recent = [...periodsList].sort((a, b) => b.startDate.localeCompare(a.startDate)).slice(0, 3);
@@ -1217,21 +1243,21 @@ export async function sendCycleStatusScreen(
   user,
   periodsList = [],
   todayStr = null,
-  { sourceMessage = null, prefix = '' } = {},
+  { sourceMessage = null, prefix = '', dailyLogs = null } = {},
 ) {
   const lang = user?.lang === 'en' ? 'en' : 'fa';
   const effectiveTodayStr = todayStr || getUserToday(user);
   const withPrefix = (txt) => (prefix ? `${prefix}\n${SECTION_DIVIDER}\n${txt}` : txt);
 
   if (!canRenderCycleRing(user, periodsList)) {
-    const view = formatStatusView(user, periodsList, effectiveTodayStr);
+    const view = formatStatusView(user, periodsList, effectiveTodayStr, dailyLogs);
     await safeShowScreen(chatId, sourceMessage, withPrefix(view.text), view.reply_markup);
     return { usedPhoto: false };
   }
 
-  const model = buildRingModel(user, periodsList, effectiveTodayStr);
+  const model = buildRingModel(user, periodsList, effectiveTodayStr, { dailyLogs });
   if (!model) {
-    const view = formatStatusView(user, periodsList, effectiveTodayStr);
+    const view = formatStatusView(user, periodsList, effectiveTodayStr, dailyLogs);
     await safeShowScreen(chatId, sourceMessage, withPrefix(view.text), view.reply_markup);
     return { usedPhoto: false };
   }
@@ -1251,7 +1277,7 @@ export async function sendCycleStatusScreen(
       parse_mode: 'HTML',
     });
   } catch {
-    const view = formatStatusView(user, periodsList, effectiveTodayStr);
+    const view = formatStatusView(user, periodsList, effectiveTodayStr, dailyLogs);
     await safeShowScreen(chatId, sourceMessage, withPrefix(view.text), view.reply_markup);
     return { usedPhoto: false, fallback: true };
   }

@@ -9,6 +9,7 @@ import {
   grantConsent,
   updateTimezone,
   upsertDailyLog,
+  normalizeBbtToCelsius,
   getUserToday,
   getUserPeriods,
   getDailyLog,
@@ -135,6 +136,32 @@ export default async function (message, ctx) {
         parse_mode: 'HTML',
         reply_markup: card.reply_markup,
       });
+      return;
+    }
+
+    if (fsm.state === 'awaiting_bbt') {
+      const logDate = fsm.data.logDate || getUserToday(user);
+      try {
+        const celsius = normalizeBbtToCelsius(text);
+        if (celsius === null) throw new Error('empty');
+        const updatedLog = await upsertDailyLog(user, logDate, { bbtTemp: celsius });
+        await clearFsm(user);
+
+        const card = formatDailyLogCard(logDate, updatedLog, lang);
+        await safeSendMessage({
+          chat_id: chatId,
+          text: card.text,
+          parse_mode: 'HTML',
+          reply_markup: card.reply_markup,
+        });
+      } catch {
+        await safeSendMessage({
+          chat_id: chatId,
+          text: copy.bbtInvalid,
+          parse_mode: 'HTML',
+          reply_markup: cancelPromptKeyboard(`log_open:${logDate}`, lang),
+        });
+      }
       return;
     }
 

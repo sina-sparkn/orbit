@@ -494,6 +494,52 @@ export function formatPmsList(pmsList, lang = 'fa') {
   return pmsList.map((k) => formatPmsLabel(k, lang)).join(lang === 'fa' ? '، ' : ', ');
 }
 
+export const TEMP_DISTURBANCE_LABELS = {
+  en: {
+    none: 'None (valid BBT)',
+    illness: 'Illness / fever',
+    alcohol: 'Alcohol',
+    poor_sleep: 'Poor / short sleep',
+    late_time: 'Different wake time',
+  },
+  fa: {
+    none: 'ندارد (معتبر)',
+    illness: 'بیماری / تب',
+    alcohol: 'مصرف الکل',
+    poor_sleep: 'کم‌خوابی / خواب آشفته',
+    late_time: 'ساعت اندازه‌گیری متفاوت',
+  },
+};
+
+export function formatTempDisturbanceLabel(key, lang = 'fa') {
+  if (!key) return '';
+  const map = lang === 'fa' ? TEMP_DISTURBANCE_LABELS.fa : TEMP_DISTURBANCE_LABELS.en;
+  return map[key] || key;
+}
+
+export const LH_RESULT_LABELS = {
+  en: {
+    positive: 'Positive (LH surge)',
+    negative: 'Negative',
+  },
+  fa: {
+    positive: 'مثبت (اوج LH)',
+    negative: 'منفی',
+  },
+};
+
+export function formatLhLabel(key, lang = 'fa') {
+  if (!key) return '';
+  const map = lang === 'fa' ? LH_RESULT_LABELS.fa : LH_RESULT_LABELS.en;
+  return map[key] || key;
+}
+
+export function formatBbtDisplay(bbtCelsius, lang = 'fa') {
+  if (bbtCelsius === null || bbtCelsius === undefined || !Number.isFinite(Number(bbtCelsius))) return '';
+  const valStr = Number(bbtCelsius).toFixed(2);
+  return lang === 'fa' ? `${toPersianDigits(valStr)}°C` : `${valStr}°C`;
+}
+
 export const CLUE_GOALS = [
   { id: 'period_timing', icon: '🩸', en: 'Know period timing', fa: 'زمان شروع پریود' },
   { id: 'understand_body', icon: '🔎', en: 'Understand my body', fa: 'شناخت بیشتر بدن' },

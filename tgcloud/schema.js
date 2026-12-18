@@ -75,6 +75,9 @@ export const dailyLogs = table('daily_logs', {
   energyLevel:  text('energy_level'),
   skinCondition: text('skin_condition'),
   pmsSymptoms:  json('pms_symptoms'),
+  bbtTemp:      text('bbt_temp'),
+  tempDisturbance: text('temp_disturbance'),
+  lhResult:     text('lh_result'),
   logDateToken: text('log_date_token'),
 }, (t) => ({
   userIdIdx: index('idx_daily_logs_user_id').on(t.userId),

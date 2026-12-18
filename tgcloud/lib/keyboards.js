@@ -20,6 +20,9 @@ import {
   formatEnergyLabel,
   formatSkinLabel,
   formatSexLabel,
+  formatTempDisturbanceLabel,
+  formatLhLabel,
+  formatBbtDisplay,
   ENERGY_LABELS,
   SKIN_LABELS,
   PMS_LABELS,
@@ -1010,6 +1013,15 @@ export function dailyLogMenuKeyboard(logDate, log = null, lang = 'fa', options =
   const mucusBtnText = log?.cervicalMucus
     ? `${isFa ? 'ترشحات' : 'Fluid'}: ${formatMucusLabel(log.cervicalMucus, lang).split(' ')[0]}`
     : (isFa ? 'ترشحات' : 'Fluid');
+  const bbtBtnText = log?.bbtTemp != null
+    ? `${isFa ? 'دما' : 'BBT'}: ${formatBbtDisplay(log.bbtTemp, lang)}`
+    : (isFa ? 'دمای پایه (BBT)' : 'BBT Temp');
+  const distBtnText = log?.tempDisturbance && log.tempDisturbance !== 'none'
+    ? `${isFa ? 'اختلال دما' : 'Disturbed'}: ${formatTempDisturbanceLabel(log.tempDisturbance, lang)}`
+    : (isFa ? 'اختلال دما' : 'Temp Factor');
+  const lhBtnText = log?.lhResult
+    ? `LH: ${formatLhLabel(log.lhResult, lang).split(' ')[0]}`
+    : (isFa ? 'تست LH' : 'LH Test');
 
   const btnEntries = [
     { cat: 'flow', btn: eBtn(flowText, { callbackData: `log_flow:${logDate}`, icon: 'drop' }) },
@@ -1020,6 +1032,9 @@ export function dailyLogMenuKeyboard(logDate, log = null, lang = 'fa', options =
     { cat: 'skin', btn: eBtn(skinText, { callbackData: `log_skin:${logDate}`, icon: 'sparkle' }) },
     { cat: 'sex', btn: eBtn(sexText, { callbackData: `log_sex:${logDate}`, icon: 'heart' }) },
     { cat: 'symptoms', btn: eBtn(symText, { callbackData: `log_symptoms:${logDate}`, icon: 'clipboard' }) },
+    { cat: 'bbt', btn: eBtn(bbtBtnText, { callbackData: `log_bbt:${logDate}`, icon: 'fluid' }) },
+    { cat: 'tdist', btn: eBtn(distBtnText, { callbackData: `log_tdist:${logDate}`, icon: 'warning' }) },
+    { cat: 'lh', btn: eBtn(lhBtnText, { callbackData: `log_lh:${logDate}`, icon: 'search' }) },
     { cat: 'note', btn: eBtn(noteBtnText, { callbackData: `log_note_prompt:${logDate}`, icon: log?.note ? 'edit' : 'note' }) },
     { cat: 'fluid', btn: eBtn(mucusBtnText, { callbackData: `log_mucus:${logDate}`, icon: 'fluid' }) },
   ];
@@ -1033,6 +1048,11 @@ export function dailyLogMenuKeyboard(logDate, log = null, lang = 'fa', options =
   } else if (options.cyclePhaseKey === 'fertile' || options.cyclePhaseKey === 'ovulatory') {
     phaseBoost.add('fluid');
     phaseBoost.add('sex');
+    phaseBoost.add('bbt');
+    phaseBoost.add('lh');
+  } else if (options.cyclePhaseKey === 'follicular') {
+    phaseBoost.add('bbt');
+    phaseBoost.add('lh');
   } else if (options.cyclePhaseKey === 'luteal') {
     phaseBoost.add('pms');
     phaseBoost.add('feelings');
@@ -1194,6 +1214,92 @@ export function mucusKeyboard(logDate, lang = 'fa') {
       [backBtn(isFa ? 'بازگشت به ثبت' : 'Back to Log', `log_open:${logDate}`)],
     ],
   };
+}
+
+export function bbtInputKeyboard(logDate, currentBbt = null, lang = 'fa') {
+  const isFa = lang === 'fa';
+  const presets = [36.1, 36.2, 36.3, 36.4, 36.5, 36.6, 36.7, 36.8, 36.9];
+  const rows = [];
+  for (let i = 0; i < presets.length; i += 3) {
+    rows.push(
+      presets.slice(i, i + 3).map((val) => {
+        const isSel = currentBbt != null && Math.abs(Number(currentBbt) - val) < 0.03;
+        const lbl = isFa ? `${toPersianDigits(val.toFixed(1))}°C` : `${val.toFixed(1)}°C`;
+        return eBtn(`${isSel ? '✓ ' : ''}${lbl}`, {
+          callbackData: `logbbt_${logDate}_${val.toFixed(2)}`,
+          style: isSel ? 'success' : null,
+        });
+      }),
+    );
+  }
+  rows.push([
+    eBtn(isFa ? 'تایپ دما (°C یا °F)' : 'Type value (°C or °F)', {
+      callbackData: `log_bbt_prompt:${logDate}`,
+      style: 'primary',
+      icon: 'write',
+    }),
+  ]);
+  if (currentBbt != null) {
+    rows.push([
+      eBtn(isFa ? 'پاک کردن دما' : 'Clear temperature', {
+        callbackData: `logbbt_${logDate}_clear`,
+        style: 'danger',
+        icon: 'trash',
+      }),
+    ]);
+  }
+  rows.push([backBtn(isFa ? 'بازگشت به ثبت' : 'Back to Log', `log_open:${logDate}`)]);
+  return { inline_keyboard: rows };
+}
+
+export function tempDisturbanceKeyboard(logDate, activeDist = null, lang = 'fa') {
+  const isFa = lang === 'fa';
+  const opts = ['none', 'illness', 'alcohol', 'poor_sleep', 'late_time'];
+  const rows = [];
+  for (let i = 0; i < opts.length; i += 2) {
+    rows.push(
+      opts.slice(i, i + 2).map((key) => {
+        const selected = key === 'none' ? !activeDist || activeDist === 'none' : activeDist === key;
+        const label = formatTempDisturbanceLabel(key, lang);
+        return eBtn(`${selected ? '✓ ' : ''}${label}`, {
+          callbackData: `logdist_${logDate}_${key}`,
+          style: selected ? (key === 'none' ? 'success' : 'primary') : null,
+          icon: key === 'none' ? 'check' : 'warning',
+        });
+      }),
+    );
+  }
+  rows.push([backBtn(isFa ? 'بازگشت به ثبت' : 'Back to Log', `log_open:${logDate}`)]);
+  return { inline_keyboard: rows };
+}
+
+export function lhResultKeyboard(logDate, activeLh = null, lang = 'fa') {
+  const isFa = lang === 'fa';
+  const rows = [
+    [
+      eBtn(`${activeLh === 'positive' ? '✓ ' : ''}${formatLhLabel('positive', lang)}`, {
+        callbackData: `loglh_${logDate}_positive`,
+        style: activeLh === 'positive' ? 'success' : null,
+        icon: 'sparkle',
+      }),
+      eBtn(`${activeLh === 'negative' ? '✓ ' : ''}${formatLhLabel('negative', lang)}`, {
+        callbackData: `loglh_${logDate}_negative`,
+        style: activeLh === 'negative' ? 'primary' : null,
+        icon: 'ban',
+      }),
+    ],
+  ];
+  if (activeLh) {
+    rows.push([
+      eBtn(isFa ? 'پاک کردن نتیجه LH' : 'Clear LH result', {
+        callbackData: `loglh_${logDate}_clear`,
+        style: 'danger',
+        icon: 'trash',
+      }),
+    ]);
+  }
+  rows.push([backBtn(isFa ? 'بازگشت به ثبت' : 'Back to Log', `log_open:${logDate}`)]);
+  return { inline_keyboard: rows };
 }
 
 export function historyMenuKeyboard(page = 0, totalPeriods = 0, periods = [], lang = 'fa') {

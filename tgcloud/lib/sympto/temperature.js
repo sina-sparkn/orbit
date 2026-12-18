@@ -4,7 +4,13 @@ const ERROR_MARGIN = 0.0001;
 
 export default function getTemperatureShift(cycleDays) {
   const temperatureDays = cycleDays
-    .filter((day) => typeof day.temperature === 'number')
+    .filter(
+      (day) =>
+        typeof day.temperature === 'number' &&
+        !day.excludeTemperature &&
+        !day.tempDisturbed &&
+        (!day.tempDisturbance || day.tempDisturbance === 'none'),
+    )
     .map((day) => ({
       originalCycleDay: day,
       temp: rounded(day.temperature, 0.05),
