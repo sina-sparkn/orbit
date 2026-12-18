@@ -181,22 +181,51 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
     });
   }
 
+  // Compute suppression flags per warning type (Item 5)
+  const sup = getPredictionSuppression(user);
+  const todayDRef = todayStr ? parseISODate(todayStr) : null;
+  let inPostpartum6Weeks = sup.postpartum;
+  if (sup.postpartum && user?.postpartumDate && todayDRef) {
+    const ppD = parseISODate(user.postpartumDate);
+    if (ppD) {
+      const daysPostpartum = diffDays(ppD, todayDRef);
+      inPostpartum6Weeks = daysPostpartum >= 0 && daysPostpartum <= 42;
+    }
+  }
+  const suppressCycleLengthWarnings =
+    sup.pregnant || inPostpartum6Weeks || sup.breastfeeding || sup.hormonalContraception;
+  const suppressProlongedBleed = inPostpartum6Weeks || sup.breastfeeding;
+  const suppressSpotting = inPostpartum6Weeks || sup.breastfeeding || sup.hormonalContraception;
+
   // Non-diagnostic clinical consult nudges (never diagnose; purely advise speaking with a clinician)
   const prolongedBleeds = completedBleeds.filter((d) => d > 7);
-  if (prolongedBleeds.length >= 1) {
-    const maxBleed = Math.max(...prolongedBleeds);
-    insights.push({
-      id: 'warning_prolonged_bleeding',
-      category: 'clinical_warning',
-      titleEn: `Bleeding over 7 days logged (${maxBleed}d)`,
-      titleFa: `خونریزی بیش از ۷ روز ثبت شده (${toPersianDigits(maxBleed)} روز)`,
-      bodyEn: `${prolongedBleeds.length} logged period${prolongedBleeds.length === 1 ? '' : 's'} lasted more than 7 days (up to ${maxBleed}d). It may be best to consult a healthcare professional.`,
-      bodyFa: `${toPersianDigits(prolongedBleeds.length)} دوره ثبت‌شده بیش از ۷ روز طول کشیده است (تا ${toPersianDigits(maxBleed)} روز). در این شرایط بهتر است با پزشک مشورت کنی.`,
-      evidenceCount: prolongedBleeds.length,
-    });
+  if (prolongedBleeds.length >= 1 && !suppressProlongedBleed) {
+    if (sup.pregnant) {
+      insights.push({
+        id: 'warning_bleeding_pregnancy',
+        category: 'clinical_warning',
+        clinicianReview: true,
+        titleEn: 'Bleeding logged during pregnancy',
+        titleFa: 'خونریزی در بارداری ثبت شده',
+        bodyEn: 'Bleeding during pregnancy: contact your provider to check in.',
+        bodyFa: 'خونریزی در بارداری: بهتره با پزشک یا ماما تماس بگیری تا بررسی بشه.',
+        evidenceCount: prolongedBleeds.length,
+      });
+    } else {
+      const maxBleed = Math.max(...prolongedBleeds);
+      insights.push({
+        id: 'warning_prolonged_bleeding',
+        category: 'clinical_warning',
+        titleEn: `Bleeding over 7 days logged (${maxBleed}d)`,
+        titleFa: `خونریزی بیش از ۷ روز ثبت شده (${toPersianDigits(maxBleed)} روز)`,
+        bodyEn: `${prolongedBleeds.length} logged period${prolongedBleeds.length === 1 ? '' : 's'} lasted more than 7 days (up to ${maxBleed}d). It may be best to consult a healthcare professional.`,
+        bodyFa: `${toPersianDigits(prolongedBleeds.length)} دوره ثبت‌شده بیش از ۷ روز طول کشیده است (تا ${toPersianDigits(maxBleed)} روز). در این شرایط بهتر است با پزشک مشورت کنی.`,
+        evidenceCount: prolongedBleeds.length,
+      });
+    }
   }
 
-  if (stats && Array.isArray(stats.cycleLengths)) {
+  if (!suppressCycleLengthWarnings && stats && Array.isArray(stats.cycleLengths)) {
     const shortCycles = stats.cycleLengths.filter((l) => l < 21);
     if (shortCycles.length >= 2) {
       insights.push({
@@ -224,10 +253,7 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
     }
   }
 
-  const sup = getPredictionSuppression(user);
-  const suppressAmenorrhea =
-    sup.pregnant || sup.breastfeeding || sup.postpartum || sup.hormonalContraception;
-  if (!suppressAmenorrhea && allPeriods.length >= 1) {
+  if (!suppressCycleLengthWarnings && allPeriods.length >= 1) {
     const latestStart = allPeriods[allPeriods.length - 1].startDate;
     const todayD = todayStr ? parseISODate(todayStr) : null;
     const daysSinceLast = todayD ? diffDays(parseISODate(latestStart), todayD) : 0;
@@ -324,7 +350,7 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
   }
 
   // 4.5 Frequent spotting pattern (outside immediate bleeding start or repeated across >=3 days / >=2 cycles)
-  if (logs.length >= 3) {
+  if (logs.length >= 3 && !suppressSpotting) {
     const spottingLogs = logs.filter((l) => l.flow === 'spotting');
     if (spottingLogs.length >= 3) {
       const spottingDates = new Set(spottingLogs.map((l) => l.logDate));
@@ -339,15 +365,30 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
         });
       });
       if (spottingDates.size >= 4 || nonBleedStartSpotting.length >= 3) {
-        insights.push({
-          id: 'warning_frequent_spotting',
-          category: 'clinical_warning',
-          titleEn: `Frequent spotting logged (${spottingDates.size} days)`,
-          titleFa: `لکه‌بینی مکرر ثبت شده (${toPersianDigits(spottingDates.size)} روز)`,
-          bodyEn: `Spotting was logged on ${spottingDates.size} separate days. If this is new or recurring for you, it may be best to consult a healthcare professional.`,
-          bodyFa: `در ${toPersianDigits(spottingDates.size)} روز مجزا لکه‌بینی ثبت شده است. اگر این الگو برای شما تکراری است، بهتر است با پزشک مشورت کنی.`,
-          evidenceCount: spottingDates.size,
-        });
+        if (sup.pregnant) {
+          if (!insights.some((i) => i.id === 'warning_bleeding_pregnancy')) {
+            insights.push({
+              id: 'warning_bleeding_pregnancy',
+              category: 'clinical_warning',
+              clinicianReview: true,
+              titleEn: 'Spotting logged during pregnancy',
+              titleFa: 'لکه‌بینی در بارداری ثبت شده',
+              bodyEn: 'Bleeding during pregnancy: contact your provider to check in.',
+              bodyFa: 'خونریزی در بارداری: بهتره با پزشک یا ماما تماس بگیری تا بررسی بشه.',
+              evidenceCount: spottingDates.size,
+            });
+          }
+        } else {
+          insights.push({
+            id: 'warning_frequent_spotting',
+            category: 'clinical_warning',
+            titleEn: `Frequent spotting logged (${spottingDates.size} days)`,
+            titleFa: `لکه‌بینی مکرر ثبت شده (${toPersianDigits(spottingDates.size)} روز)`,
+            bodyEn: `Spotting was logged on ${spottingDates.size} separate days. If this is new or recurring for you, it may be best to consult a healthcare professional.`,
+            bodyFa: `در ${toPersianDigits(spottingDates.size)} روز مجزا لکه‌بینی ثبت شده است. اگر این الگو برای شما تکراری است، بهتر است با پزشک مشورت کنی.`,
+            evidenceCount: spottingDates.size,
+          });
+        }
       }
     }
   }

@@ -243,3 +243,56 @@ test('Item 4 (C4 + C2-a) — central isPredictionSuppressed across every rendere
   assert.equal(isPredictionSuppressed(pcosU), false);
   assert.equal(isPredictionSuppressed(pcosU, { includePcos: true }), true);
 });
+
+test('Item 5 (C2-b) — warning suppression rules across pregnancy, 6wk postpartum, lactation, hormonal contraception', () => {
+  const shortPeriods = [
+    { id: 1, startDate: '2026-01-01', endDate: '2026-01-10' },
+    { id: 2, startDate: '2026-01-20', endDate: '2026-01-29' },
+    { id: 3, startDate: '2026-02-08', endDate: '2026-02-17' },
+  ];
+  const spotLogs = [
+    { logDate: '2026-01-14', flow: 'spotting' },
+    { logDate: '2026-02-02', flow: 'spotting' },
+    { logDate: '2026-02-22', flow: 'spotting' },
+  ];
+
+  // Pregnancy: short/long/90d suppressed, bleeding/spotting show provider message with clinicianReview: true
+  const preg = generateCycleInsights(shortPeriods, spotLogs, { isPregnant: true, mode: 'pregnancy' }, '2026-03-01');
+  const pregWarnIds = preg.insights.filter((i) => i.category === 'clinical_warning').map((i) => i.id);
+  assert(!pregWarnIds.includes('warning_short_cycles'));
+  assert(!pregWarnIds.includes('warning_over_90d_gap'));
+  const pregBleed = preg.insights.find((i) => i.id === 'warning_bleeding_pregnancy');
+  assert(pregBleed && pregBleed.clinicianReview === true);
+  assert(pregBleed.bodyEn.toLowerCase().includes('contact your provider'));
+  assert(pregBleed.bodyFa.includes('بارداری'));
+
+  // Postpartum within 6 weeks of postpartumDate: suppress all
+  const ppWithin = generateCycleInsights(
+    shortPeriods,
+    spotLogs,
+    { mode: 'postpartum', postpartumDate: '2026-02-01' },
+    '2026-03-01', // 28 days <= 42
+  );
+  assert.equal(ppWithin.insights.filter((i) => i.category === 'clinical_warning').length, 0);
+
+  // Postpartum AFTER 6 weeks: warnings resume
+  const ppAfter = generateCycleInsights(
+    shortPeriods,
+    spotLogs,
+    { mode: 'postpartum', postpartumDate: '2026-01-01' },
+    '2026-03-01', // 59 days > 42
+  );
+  assert(ppAfter.insights.some((i) => i.id === 'warning_short_cycles'));
+  assert(ppAfter.insights.some((i) => i.id === 'warning_prolonged_bleeding'));
+
+  // Lactation: suppress all
+  const bf = generateCycleInsights(shortPeriods, spotLogs, { isBreastfeeding: true }, '2026-03-01');
+  assert.equal(bf.insights.filter((i) => i.category === 'clinical_warning').length, 0);
+
+  // Hormonal contraception (tracking+pill): suppress cycle length & spotting, NOT prolonged bleeding
+  const hc = generateCycleInsights(shortPeriods, spotLogs, { mode: 'tracking', contraceptionType: 'combined_pill' }, '2026-03-01');
+  const hcIds = hc.insights.filter((i) => i.category === 'clinical_warning').map((i) => i.id);
+  assert(!hcIds.includes('warning_short_cycles'));
+  assert(!hcIds.includes('warning_frequent_spotting'));
+  assert(hcIds.includes('warning_prolonged_bleeding'));
+});
