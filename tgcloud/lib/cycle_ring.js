@@ -196,11 +196,11 @@ export function buildStatusSummaryModel(user, periodsList, todayStr, options = {
         labelFa: formatFertilityLevelLabel('uncertain', 'fa'),
         label: formatFertilityLevelLabel('uncertain', lang),
         explanationEn: 'Log at least one period start date to begin tracking.',
-        explanationFa: 'برای شروع ردیابی، حداقل یک تاریخ شروع پریود ثبت کنید.',
+        explanationFa: 'برای شروع ردیابی، حداقل یک تاریخ شروع پریود ثبت کن.',
         explanation:
           lang === 'en'
             ? 'Log at least one period start date to begin tracking.'
-            : 'برای شروع ردیابی، حداقل یک تاریخ شروع پریود ثبت کنید.',
+            : 'برای شروع ردیابی، حداقل یک تاریخ شروع پریود ثبت کن.',
       },
       errorHistory,
       prediction: null,

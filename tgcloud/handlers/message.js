@@ -248,7 +248,7 @@ export default async function (message, ctx) {
       await safeSendMessage({
         chat_id: chatId,
         text: lang === 'fa'
-          ? '⚠️ تاریخ نامعتبر است یا بین دو پریود قرار ندارد. لطفاً فرمت <code>YYYY-MM-DD</code> ارسال کنید.'
+          ? '⚠️ تاریخ نامعتبر است یا بین دو پریود قرار ندارد. فرمت <code>YYYY-MM-DD</code> بفرست.'
           : '⚠️ Invalid date or outside the gap between those two periods. Please send <code>YYYY-MM-DD</code>.',
         parse_mode: 'HTML',
         reply_markup: cancelPromptKeyboard('prompt:cancel', lang),

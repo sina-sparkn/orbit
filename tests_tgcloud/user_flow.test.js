@@ -171,7 +171,7 @@ test('User Flow — Bilingual helpers, Persian digits, Jalali dates, and progres
   assert.equal(formatJalaliDate('2026-03-21'), '۱۴۰۵/۰۱/۰۱');
   assert.equal(cycleProgressBar(14, 28), '▓▓▓▓▓░░░░░ (50%)');
   assert(t('en').welcomeBanner.includes('Welcome to Orbit'));
-  assert(t('fa').welcomeBanner.includes('خوش آمدید'));
+  assert(t('fa').welcomeBanner.includes('خوش اومدی'));
 });
 
 test('User Flow — Persistent reply menu matches both EN and FA labels and flips active period button', () => {

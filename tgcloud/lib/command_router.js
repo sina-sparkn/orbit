@@ -67,7 +67,7 @@ export async function dispatchMenuAction(actionKey, user, chatId) {
       await safeSendMessage({
         chat_id: chatId,
         text: lang === 'fa'
-          ? `${ce('drop')} هنوز تاریخ شروعی ثبت نشده است. ابتدا دکمه «ثبت شروع پریود» را بزنید.`
+          ? `${ce('drop')} هنوز تاریخ شروعی ثبت نشده است. ابتدا دکمه «ثبت شروع پریود» را بزن.`
           : `${ce('drop')} You haven't logged any period starts yet. Tap Log Period Start first.`,
         parse_mode: 'HTML',
       });
@@ -376,7 +376,7 @@ export async function handleCommand(command, user, chatId, text, message) {
     await safeSendMessage({
       chat_id: chatId,
       text: lang === 'fa'
-        ? '🔕 <b>یادآورها متوقف شدند</b>\nداده‌های شما دست‌نخورده باقی ماندند. هر زمان خواستید از تنظیمات دوباره فعال کنید.'
+        ? '🔕 <b>یادآورها متوقف شدند</b>\nداده‌های شما دست‌نخورده باقی ماندند. هر زمان خواستی از تنظیمات دوباره فعال کن.'
         : '🔕 <b>Reminders paused</b>\nYour logged data remains safely stored. You can re-enable reminders in Settings anytime.',
       parse_mode: 'HTML',
     });
@@ -392,7 +392,7 @@ export async function handleCommand(command, user, chatId, text, message) {
     await safeSendMessage({
       chat_id: chatId,
       text: lang === 'fa'
-        ? '⏸ <b>پیش‌بینی‌های چرخه متوقف شدند</b>\nبرای شروع مجدد دستور /resume_predictions را ارسال کنید.'
+        ? '⏸ <b>پیش‌بینی‌های چرخه متوقف شدند</b>\nبرای شروع مجدد دستور /resume_predictions را بفرست.'
         : '⏸ <b>Cycle predictions paused</b>\nSend /resume_predictions whenever you want to resume.',
       parse_mode: 'HTML',
     });

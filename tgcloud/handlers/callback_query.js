@@ -182,7 +182,7 @@ export default async function (callbackQuery, ctx) {
       data === 'prompt:cancel';
 
     if (!user.consentAt && !isPreConsentAllowed) {
-      await answerCb(callbackQuery.id, isFa ? '⚠️ ابتدا با /start شروع کنید' : '⚠️ Please start with /start first', true);
+      await answerCb(callbackQuery.id, isFa ? '⚠️ ابتدا با /start شروع کن' : '⚠️ Please start with /start first', true);
       await safeSendMessage({
         chat_id: chatId,
         text: copy.needConsent,
@@ -476,7 +476,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? '✅ <b>اعلان‌های خودکار فعال شدند</b>\nOrbit در زمان انتخابی پیام ملایمی ارسال می‌کند.\nاز دکمه‌های زیر می‌توانید حالت محرمانه را تنظیم کنید.'
+          ? '✅ <b>اعلان‌های خودکار فعال شدند</b>\nOrbit در زمان انتخابی پیام ملایمی ارسال می‌کند.\nاز دکمه‌های زیر می‌تونی حالت محرمانه رو تنظیم کنی.'
           : '✅ <b>Proactive reminders enabled</b>\nOrbit will send gentle notifications at your scheduled time.\nYou can adjust Discreet mode below.',
         settingsKeyboard(user),
       );
@@ -489,7 +489,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? '🔕 <b>اعلان‌های خودکار غیرفعال باقی ماندند</b>\nهر زمان خواستید از تنظیمات فعال کنید.'
+          ? '🔕 <b>اعلان‌های خودکار غیرفعال باقی ماندند</b>\nهر زمان خواستی از تنظیمات فعال کن.'
           : '🔕 <b>Proactive reminders remain disabled</b>\nYou can enable them in Settings anytime.',
         settingsKeyboard(user),
       );
@@ -539,7 +539,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? '⏰ <b>یادآور به مدت ۱ ساعت به تعویق افتاد</b>\nحدود یک ساعت دیگر پیام ملایمی دریافت می‌کنید.'
+          ? '⏰ <b>یادآور به مدت ۱ ساعت به تعویق افتاد</b>\nحدود یک ساعت دیگر پیام ملایمی دریافت می‌کنی.'
           : '⏰ <b>Snoozed for 1 hour</b>\nOrbit will send a gentle reminder then.',
         { inline_keyboard: [homeBackRow(lang)] },
       );
@@ -555,7 +555,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? '🔕 <b>اعلان‌های خودکار متوقف شدند</b>\nهر زمان خواستید از تنظیمات دوباره روشن کنید.'
+          ? '🔕 <b>اعلان‌های خودکار متوقف شدند</b>\nهر زمان خواستی از تنظیمات دوباره روشن کن.'
           : '🔕 <b>Proactive reminders paused</b>\nYou can turn them back on in Settings anytime.',
         settingsKeyboard(user),
       );
@@ -605,7 +605,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? `✨ <b>ثبت علائم</b> (${dStr})\nبرای انتخاب یا حذف روی هر علامت بزنید:`
+          ? `✨ <b>ثبت علائم</b> (${dStr})\nبرای انتخاب یا حذف روی هر علامت بزن:`
           : `✨ <b>Log Symptoms</b> (${dStr})\nTap any symptom to toggle on or off:`,
         symptomsKeyboard(logDate, active, lang),
       );
@@ -686,7 +686,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? `⚡ <b>ثبت شدت درد</b> (${dStr})\n\nمیزان درد خود را انتخاب کنید:`
+          ? `⚡ <b>ثبت شدت درد</b> (${dStr})\n\nمیزان درد خود را انتخاب کن:`
           : `⚡ <b>Log Pain Level</b> (${dStr})\n\nSelect your pain level:`,
         painKeyboard(logDate, lang),
       );
@@ -716,7 +716,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? `💧 <b>ثبت ترشحات دهانه رحم</b> (${dStr})\n\nوضعیت را انتخاب کنید:`
+          ? `💧 <b>ثبت ترشحات دهانه رحم</b> (${dStr})\n\nوضعیت را انتخاب کن:`
           : `💧 <b>Log Cervical Fluid</b> (${dStr})\n\nSelect consistency:`,
         mucusKeyboard(logDate, lang),
       );
@@ -1467,7 +1467,7 @@ export default async function (callbackQuery, ctx) {
             remindTime: user.remindTime || '12:00',
             remindDaysBefore: user.remindDaysBefore ?? 1,
           });
-          await answerCb(callbackQuery.id, isFa ? 'عالی! بیایید شروع کنیم 🌸' : 'Great! Let’s personalize Orbit 🌸');
+          await answerCb(callbackQuery.id, isFa ? 'عالی! بیا شروع کنیم 🌸' : 'Great! Let’s personalize Orbit 🌸');
           await updateOnboardingStep(user, 'clue_goals');
           await renderStep('clue_goals', user, chatId, false, messageId);
           return;
@@ -1681,7 +1681,7 @@ export default async function (callbackQuery, ctx) {
         await safeSendMessage({
           chat_id: chatId,
           text: isFa
-            ? `ℹ️ <i>منطقه زمانی شما حدوداً روی ~${escapeHtml(resolvedTz)} تنظیم شد. از بخش ⚙️ تنظیمات می‌توانید شهر دقیق را انتخاب کنید.</i>`
+            ? `ℹ️ <i>منطقه زمانی شما حدوداً روی ~${escapeHtml(resolvedTz)} تنظیم شد. از بخش ⚙️ تنظیمات می‌تونی شهر دقیق رو انتخاب کنی.</i>`
             : `ℹ️ <i>Timezone set to ~${escapeHtml(resolvedTz)} based on your current hour. You can choose an exact city in ⚙️ Settings anytime.</i>`,
           parse_mode: 'HTML',
         });
@@ -1745,7 +1745,7 @@ export default async function (callbackQuery, ctx) {
           await safeEditOrSend(
             chatId,
             messageId,
-            isFa ? '📅 <b>یک تاریخ انتخاب کنید:</b>' : '📅 <b>Pick a date:</b>',
+            isFa ? '📅 <b>یک تاریخ انتخاب کن:</b>' : '📅 <b>Pick a date:</b>',
             calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang),
           );
           return;
@@ -1771,7 +1771,7 @@ export default async function (callbackQuery, ctx) {
         await safeEditOrSend(
           chatId,
           messageId,
-          isFa ? '📅 <b>یک تاریخ انتخاب کنید:</b>' : '📅 <b>Pick a date:</b>',
+          isFa ? '📅 <b>یک تاریخ انتخاب کن:</b>' : '📅 <b>Pick a date:</b>',
           calendarKeyboard(navYear, navMonth, todayISO, lang),
         );
         return;
@@ -1911,7 +1911,7 @@ export default async function (callbackQuery, ctx) {
         await safeEditOrSend(
           chatId,
           messageId,
-          isFa ? '📅 <b>از تاریخ‌های اخیر انتخاب کنید:</b>' : '📅 <b>Select from recent dates:</b>',
+          isFa ? '📅 <b>از تاریخ‌های اخیر انتخاب کن:</b>' : '📅 <b>Select from recent dates:</b>',
           recentDatesKeyboard('pstart', today, 14, lang),
         );
         return;
@@ -1981,7 +1981,7 @@ export default async function (callbackQuery, ctx) {
           chatId,
           messageId,
           isFa
-            ? '📅 تاریخ تقریبی شروع پریود میانی را به فرمت <code>YYYY-MM-DD</code> ارسال کنید (مثلاً <code>2026-10-15</code>):'
+            ? '📅 تاریخ تقریبی شروع پریود میانی را به فرمت <code>YYYY-MM-DD</code> بفرست (مثلاً <code>2026-10-15</code>):'
             : '📅 Send the approximate start date of the missed period in <code>YYYY-MM-DD</code> format (e.g. <code>2026-10-15</code>):',
           cancelPromptKeyboard('prompt:cancel', lang),
         );
@@ -2032,7 +2032,7 @@ export default async function (callbackQuery, ctx) {
         await safeEditOrSend(
           chatId,
           messageId,
-          isFa ? '📅 <b>از تاریخ‌های اخیر انتخاب کنید:</b>' : '📅 <b>Select from recent dates:</b>',
+          isFa ? '📅 <b>از تاریخ‌های اخیر انتخاب کن:</b>' : '📅 <b>Select from recent dates:</b>',
           recentDatesKeyboard('pend', today, 14, lang),
         );
         return;
@@ -2161,7 +2161,7 @@ export default async function (callbackQuery, ctx) {
       await safeEditOrSend(
         chatId,
         messageId,
-        isFa ? '📅 <b>تاریخ شروع پریود گذشته را انتخاب کنید:</b>' : '📅 <b>Select past period start date:</b>',
+        isFa ? '📅 <b>تاریخ شروع پریود گذشته را انتخاب کن:</b>' : '📅 <b>Select past period start date:</b>',
         calendarKeyboard(navYear, navMonth, todayISO, lang, {
           navPrefix: 'hist:wiz_cal',
           pickPrefix: 'hist:wiz_pick',
@@ -2201,7 +2201,7 @@ export default async function (callbackQuery, ctx) {
         await safeEditOrSend(
           chatId,
           messageId,
-          isFa ? '📅 <b>تاریخ شروع پریود گذشته را انتخاب کنید:</b>' : '📅 <b>Select past period start date:</b>',
+          isFa ? '📅 <b>تاریخ شروع پریود گذشته را انتخاب کن:</b>' : '📅 <b>Select past period start date:</b>',
           calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang, {
             navPrefix: 'hist:wiz_cal',
             pickPrefix: 'hist:wiz_pick',
@@ -2252,7 +2252,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? '✏️ <b>تغییر تاریخ شروع پریود</b>\nتاریخ جدید را انتخاب کنید:'
+          ? '✏️ <b>تغییر تاریخ شروع پریود</b>\nتاریخ جدید را انتخاب کن:'
           : '✏️ <b>Change Period Start Date</b>\nSelect new start date:',
         quickDateKeyboard(`hist_edit_s_${periodId}`, today, lang),
       );
@@ -2269,7 +2269,7 @@ export default async function (callbackQuery, ctx) {
       await safeEditOrSend(
         chatId,
         messageId,
-        isFa ? '📅 <b>تاریخ جدید شروع را انتخاب کنید:</b>' : '📅 <b>Select new start date:</b>',
+        isFa ? '📅 <b>تاریخ جدید شروع را انتخاب کن:</b>' : '📅 <b>Select new start date:</b>',
         calendarKeyboard(navYear, navMonth, todayISO, lang, {
           navPrefix: `hist:es_cal:${periodId}`,
           pickPrefix: `hist:es_pick:${periodId}`,
@@ -2311,7 +2311,7 @@ export default async function (callbackQuery, ctx) {
         await safeEditOrSend(
           chatId,
           messageId,
-          isFa ? '📅 <b>تاریخ جدید شروع را انتخاب کنید:</b>' : '📅 <b>Select new start date:</b>',
+          isFa ? '📅 <b>تاریخ جدید شروع را انتخاب کن:</b>' : '📅 <b>Select new start date:</b>',
           calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang, {
             navPrefix: `hist:es_cal:${periodId}`,
             pickPrefix: `hist:es_pick:${periodId}`,
@@ -2342,7 +2342,7 @@ export default async function (callbackQuery, ctx) {
         chatId,
         messageId,
         isFa
-          ? '✏️ <b>تغییر تاریخ پایان پریود</b>\nتاریخ جدید را انتخاب کنید:'
+          ? '✏️ <b>تغییر تاریخ پایان پریود</b>\nتاریخ جدید را انتخاب کن:'
           : '✏️ <b>Change Period End Date</b>\nSelect new end date:',
         quickDateKeyboard(`hist_edit_e_${periodId}`, today, lang),
       );
@@ -2359,7 +2359,7 @@ export default async function (callbackQuery, ctx) {
       await safeEditOrSend(
         chatId,
         messageId,
-        isFa ? '📅 <b>تاریخ جدید پایان را انتخاب کنید:</b>' : '📅 <b>Select new end date:</b>',
+        isFa ? '📅 <b>تاریخ جدید پایان را انتخاب کن:</b>' : '📅 <b>Select new end date:</b>',
         calendarKeyboard(navYear, navMonth, todayISO, lang, {
           navPrefix: `hist:ee_cal:${periodId}`,
           pickPrefix: `hist:ee_pick:${periodId}`,
@@ -2401,7 +2401,7 @@ export default async function (callbackQuery, ctx) {
         await safeEditOrSend(
           chatId,
           messageId,
-          isFa ? '📅 <b>تاریخ جدید پایان را انتخاب کنید:</b>' : '📅 <b>Select new end date:</b>',
+          isFa ? '📅 <b>تاریخ جدید پایان را انتخاب کن:</b>' : '📅 <b>Select new end date:</b>',
           calendarKeyboard(todayDate.getUTCFullYear(), todayDate.getUTCMonth() + 1, todayISO, lang, {
             navPrefix: `hist:ee_cal:${periodId}`,
             pickPrefix: `hist:ee_pick:${periodId}`,

@@ -183,12 +183,12 @@ test('B2 — confirmedOv and extractPersonalLutealLengths share the exact FHM-1 
   assert.equal(formatISODate(predManual.ovulationPoint), '2026-04-05');
 });
 
-test('B4 — Persian welcomeBanner matches English privacy parity, formal register, and has no U+2800 padding', () => {
+test('B4 — Persian welcomeBanner keeps English privacy parity, informal register, and has no U+2800 padding', () => {
   const en = COPY.en.welcomeBanner;
   const fa = COPY.fa.welcomeBanner;
   assert(!fa.includes('\u2800'), 'Must not contain Braille space padding hack');
-  assert(!fa.includes('قاعدگیتون'), 'Must use formal register instead of colloquial قاعدگیتون');
-  assert(en.includes('not end-to-end encrypted') && fa.includes('رمزنگاری سرتاسری نیستند'));
-  assert(en.includes('export or erase') && fa.includes('خروجی بگیرید یا پاک کنید'));
+  assert(fa.includes('قاعدگیتون'), 'Must use informal register (قاعدگیتون)');
+  assert(en.includes('not end-to-end encrypted') && fa.includes('رمزنگاری سرتاسری نیستن'));
+  assert(en.includes('export or erase') && fa.includes('خروجی بگیری یا پاک کنی'));
   assert(en.includes('GPS') && fa.includes('GPS'));
 });

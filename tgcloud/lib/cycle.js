@@ -895,7 +895,7 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
         'uncertain',
         'hormonal_contraception',
         'Natural ovulation tracking is disabled while hormonal contraception is active; follow guidance for your method.',
-        'پیش‌بینی تخمک‌گذاری در روش‌های هورمونی غیرفعال است؛ بر اساس راهنمای روش خود عمل کنید.',
+        'پیش‌بینی تخمک‌گذاری در روش‌های هورمونی غیرفعال است؛ بر اساس راهنمای روش خود عمل کن.',
         true,
       );
     }
@@ -993,7 +993,7 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
       'high',
       'ovulation_window',
       'Inside the estimated ovulation window; calendar estimates are not contraception.',
-      'در بازه تخمینی تخمک‌گذاری قرار دارید؛ تخمین تقویمی روش پیشگیری نیست.',
+      'در بازه تخمینی تخمک‌گذاری قرار داری؛ تخمین تقویمی روش پیشگیری نیست.',
     );
   }
 
@@ -1005,14 +1005,14 @@ export function assessDailyFertility(prediction, targetDate = null, options = {}
         'high',
         'fertile_peak_window',
         'Close to the estimated ovulation window; fertility is likely elevated.',
-        'نزدیک به بازه تخمینی تخمک‌گذاری هستید و احتمال باروری بالا تخمین زده می‌شود.',
+        'نزدیک به بازه تخمینی تخمک‌گذاری هستی و احتمال باروری بالا تخمین زده می‌شود.',
       );
     }
     return mk(
       'medium',
       'fertile_window',
       'Inside the outer estimated fertile window; sperm survival can overlap ovulation.',
-      'در بخش ابتدایی پنجره باروری تخمینی هستید؛ احتمال هم‌زمانی وجود دارد.',
+      'در بخش ابتدایی پنجره باروری تخمینی هستی؛ احتمال هم‌زمانی وجود دارد.',
     );
   }
 

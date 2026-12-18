@@ -103,8 +103,8 @@ export function getLocalizedDomainError(
     RECORD_NOT_FOUND: 'مورد درخواستی پیدا نشد.',
     INVALID_DURATION: 'تاریخ پایان نمی‌تواند زودتر از تاریخ شروع باشد.',
     INVALID_CYCLE_LENGTH: 'طول چرخه باید عددی بین ۲۰ تا ۶۰ روز باشد.',
-    INVALID_INPUT: 'ورودی ارسال‌شده معتبر نیست. لطفاً دوباره بررسی کنید.',
-    UNCONSENTED_ACCESS: 'برای ذخیره داده‌ها ابتدا باید با /start شروع کنید.',
+    INVALID_INPUT: 'ورودی ارسال‌شده معتبر نیست. دوباره بررسی کن.',
+    UNCONSENTED_ACCESS: 'برای ذخیره داده‌ها ابتدا باید با /start شروع کن.',
     NON_PRIVATE_CHAT: 'Orbit فقط در گفتگوی خصوصی کار می‌کند.',
   };
   return (err?.code && faMap[err.code]) || fallbackFa;

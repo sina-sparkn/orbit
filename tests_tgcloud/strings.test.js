@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
 import {
   DEFAULT_LANG,
@@ -76,4 +78,50 @@ test('Strings — Default language is Persian (fa) with explicit English opt-in'
   assert.equal(t('en'), COPY.en);
   assert.equal(getDisclaimer(), DISCLAIMER_SHORT_FA);
   assert(getEstimatesFooter().includes('تخمینی'));
+});
+
+test('Strings — Persian (fa) copy maintains informal register (no formal verb endings)', () => {
+  // Explicit allow-list (empty by default; add only intentional exceptions with justification)
+  const ALLOW_LIST = new Set([]);
+  const FORMAL_FA_RE =
+    /(?<![\u0627-\u06CC])(کنید|بفرمایید|می‌توانید|نمی‌توانید|لطفاً|لطفا|نمایید|دارید|ندارید|می‌کنید|نمی‌کنید|بزنید|بفرستید|بنویسید|بدهید|بگیرید|ببینید|بمانید|بروید|بنوشید|بگویید|بخوانید|بگذارید|بردارید|بپرسید|برگردید|باشید|شوید|آیید|بیایید|خواهید|بخواهید|خواستید|داشتید|بودید|کردید|رفتید|آمدید|هستید|مایلید|کرده‌اید|داده‌اید|رفته‌اید|آمده‌اید|شده‌اید|خوش آمدید)(?![\u0627-\u06CC])/;
+
+  // 1. Check all evaluated COPY.fa strings
+  for (const key of Object.keys(COPY.fa)) {
+    if (ALLOW_LIST.has(`COPY.fa.${key}`)) continue;
+    const val = typeof COPY.fa[key] === 'function'
+      ? (key === 'clueReminderPrompt' ? COPY.fa[key](2, '12:00', true) : COPY.fa[key]('Nov 15'))
+      : COPY.fa[key];
+    const match = val.match(FORMAL_FA_RE);
+    assert.equal(
+      match,
+      null,
+      `COPY.fa.${key} contains formal Persian "${match?.[1]}"; use informal register instead.`,
+    );
+  }
+
+  // 2. Scan all tgcloud/ source files for stray formal endings in inline fa copy
+  const walk = (dir) => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...walk(p));
+      else if (entry.name.endsWith('.js')) out.push(p);
+    }
+    return out;
+  };
+  for (const file of walk(path.resolve('tgcloud'))) {
+    const rel = path.relative(process.cwd(), file);
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    lines.forEach((line, idx) => {
+      if (/^\s*\/\//.test(line)) return;
+      if (ALLOW_LIST.has(`${rel}:${idx + 1}`)) return;
+      const match = line.match(FORMAL_FA_RE);
+      assert.equal(
+        match,
+        null,
+        `${rel}:${idx + 1} contains formal Persian "${match?.[1]}"; use informal register instead.`,
+      );
+    });
+  }
 });

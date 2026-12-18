@@ -384,7 +384,7 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
             ? '<i>پیش‌بینی چرخه قاعدگی متوقف شده است.</i>'
             : '<i>Cycle predictions are paused during pregnancy.</i>',
           isFa
-            ? '<i>تاریخ زایمان خود را از تنظیمات یا حالت‌های ردیابی وارد کنید.</i>'
+            ? '<i>تاریخ زایمان خود را از تنظیمات یا حالت‌های ردیابی وارد کن.</i>'
             : '<i>Add your due date in Settings or Tracking Modes anytime.</i>',
         ],
       });
@@ -409,7 +409,7 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
         heading: isFa ? `${ce('baby')} حالت پس از زایمان فعال است` : `${ce('baby')} Postpartum Mode Active`,
         lines: [
           isFa
-            ? '<i>پیش‌بینی‌ها متوقف‌اند · هر زمان اولین پریود طبیعی شروع شد آن را ثبت کنید.</i>'
+            ? '<i>پیش‌بینی‌ها متوقف‌اند · هر زمان اولین پریود طبیعی شروع شد آن را ثبت کن.</i>'
             : '<i>Cycle predictions are paused while your body recovers.</i>',
         ],
       });
@@ -421,7 +421,7 @@ export function formatHomeCard(user, periodsList = [], todayLog = null, todayStr
       lines: isFa
         ? [
             `<b>روش انتخابی:</b> ${escapeHtml(typeLabel)}`,
-            `<i>پیش‌بینی تخمک‌گذاری متوقف است · خونریزی‌های دوره‌ای و علائم را ثبت کنید.</i>`,
+            `<i>پیش‌بینی تخمک‌گذاری متوقف است · خونریزی‌های دوره‌ای و علائم را ثبت کن.</i>`,
           ]
         : [
             `<b>Method:</b> ${escapeHtml(typeLabel)}`,
@@ -688,7 +688,7 @@ export function formatDailyLogCard(logDate, log, lang = 'fa', options = {}) {
         ? lines
         : [
             isFa ? '<i>هنوز موردی برای این روز ثبت نشده است.</i>' : '<i>Nothing logged for this date yet.</i>',
-            isFa ? '<i>هر موردی را که مایل هستید از دکمه‌های زیر انتخاب کنید.</i>' : '<i>Tap any category below to record how you feel.</i>',
+            isFa ? '<i>هر موردی را که دوست داری از دکمه‌های زیر انتخاب کن.</i>' : '<i>Tap any category below to record how you feel.</i>',
           ],
     },
   ];
@@ -721,7 +721,7 @@ export function formatHistoryCard(periods, todayStr, page = 0, lang = 'fa', user
           lines: [
             isFa ? 'هنوز دوره‌ای ثبت نشده است.' : 'No periods logged yet.',
             isFa
-              ? '<i>از دکمه زیر می‌توانید پریودهای قبلی را وارد کنید تا پیش‌بینی‌ها دقیق‌تر شوند.</i>'
+              ? '<i>از دکمه زیر می‌تونی پریودهای قبلی رو وارد کنی تا پیش‌بینی‌ها دقیق‌تر بشن.</i>'
               : '<i>Tap below to add past periods so Orbit can learn your natural rhythm.</i>',
           ],
         },
@@ -785,7 +785,7 @@ export function formatHistoryCard(periods, todayStr, page = 0, lang = 'fa', user
       {
         heading: isFa ? 'پریودهای ثبت‌شده' : 'Past Periods',
         lines: [
-          isFa ? '<i>برای مشاهده یا ویرایش روی هر دوره بزنید:</i>' : '<i>Tap any entry below to view or edit:</i>',
+          isFa ? '<i>برای مشاهده یا ویرایش روی هر دوره بزن:</i>' : '<i>Tap any entry below to view or edit:</i>',
           ...periodLines,
         ],
       },
@@ -922,7 +922,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
       sections: [
         {
           lines: isFa
-            ? ['پیش‌بینی چرخه متوقف شده است.', '<i>برای تغییر یا ثبت تاریخ زایمان به تنظیمات یا حالت‌های ردیابی بروید.</i>']
+            ? ['پیش‌بینی چرخه متوقف شده است.', '<i>برای تغییر یا ثبت تاریخ زایمان به تنظیمات یا حالت‌های ردیابی برو.</i>']
             : ['Cycle predictions are paused.', '<i>Open Settings or Tracking Modes anytime to update.</i>'],
         },
       ],
@@ -955,7 +955,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
               ? 'پیش‌بینی تخمک‌گذاری متوقف است.'
               : 'Ovulation predictions are paused while using hormonal contraception.',
             isFa
-              ? '<i>می‌توانید خونریزی‌های دوره‌ای و علائم روزانه را ثبت کنید.</i>'
+              ? '<i>می‌تونی خونریزی‌های دوره‌ای و علائم روزانه رو ثبت کنی.</i>'
               : '<i>Track withdrawal bleeds and daily symptoms anytime.</i>',
           ],
         },
@@ -969,7 +969,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
       sections: [
         {
           lines: isFa
-            ? ['هنوز پریودی ثبت نشده است.', '<i>دکمه «ثبت شروع پریود» را بزنید تا شروع کنیم.</i>']
+            ? ['هنوز پریودی ثبت نشده است.', '<i>دکمه «ثبت شروع پریود» را بزن تا شروع کنیم.</i>']
             : ['No periods logged yet.', '<i>Tap Log Period Start or send /period_start to begin.</i>'],
         },
       ],
@@ -982,7 +982,7 @@ export function formatStatusCard(user, periodsList = [], todayStr = null, dailyL
       sections: [
         {
           lines: isFa
-            ? ['دکمه ادامه یا دستور /resume_predictions را بزنید.']
+            ? ['دکمه ادامه یا دستور /resume_predictions را بزن.']
             : ['Tap Resume below or send /resume_predictions anytime.'],
         },
       ],
@@ -1402,13 +1402,13 @@ export function formatFeelPickerCard(user, periodsList = [], todayLog = null, da
   }
 
   const text = renderStructuredCard({
-    header: isFa ? `${ce('orangeHeart')} <b>امروز چه حسی دارید؟</b>` : `${ce('orangeHeart')} <b>How do you feel today?</b>`,
+    header: isFa ? `${ce('orangeHeart')} <b>امروز چه حسی داری؟</b>` : `${ce('orangeHeart')} <b>How do you feel today?</b>`,
     subtitle: `<i>${dayPart}${escapeHtml(shortDate)}</i>`,
     sections: [
       {
         lines: [
           isFa
-            ? `علائم یا حال‌وهوای خود را انتخاب کنید و سپس <b>${ce('check')} ذخیره ثبت</b> را بزنید.`
+            ? `علائم یا حال‌وهوای خود را انتخاب کن و سپس <b>${ce('check')} ذخیره ثبت</b> را بزن.`
             : `Select any symptoms or moods below, then tap <b>${ce('check')} Save Log</b>.`,
         ],
       },
@@ -1483,7 +1483,7 @@ export function formatFeelConfirmationCard(user, periodsList = [], dateStr, mask
         } else if (fertileDaysAway <= 0 && pred.fertileRange?.end && parseISODate(dateStr) <= pred.fertileRange.end) {
           predLines.push(
             isFa
-              ? `${ce('sparkle')} شما اکنون در بازه تخمینی باروری هستید.`
+              ? `${ce('sparkle')} شما اکنون در بازه تخمینی باروری هستی.`
               : `${ce('sparkle')} You are currently within your estimated fertile window.`,
           );
         }
@@ -1711,7 +1711,7 @@ export function formatStatsCard(user, periodsList = [], dailyLogsList = [], toda
           lines: isFa
             ? [
                 'برای محاسبه آمار و الگوها حداقل ۲ دوره ثبت‌شده نیاز است.',
-                '<i>از بخش تاریخچه می‌توانید دوره‌های قبلی خود را اضافه کنید.</i>',
+                '<i>از بخش تاریخچه می‌تونی دوره‌های قبلی‌ت رو اضافه کنی.</i>',
               ]
             : [
                 'At least 2 logged periods are needed to compute variability and trends.',
@@ -1750,7 +1750,7 @@ export function formatStatsCard(user, periodsList = [], dailyLogsList = [], toda
                   ? 'Logged periods had intervals under 10 days, gaps over 90 days, or approximate dates that were excluded.'
                   : 'At least 2 periods on distinct start dates are needed to compute variability and trends.'),
             isFa
-              ? '<i>حداقل دو دوره متوالی با تاریخ دقیق در تاریخچه ثبت کنید.</i>'
+              ? '<i>حداقل دو دوره متوالی با تاریخ دقیق در تاریخچه ثبت کن.</i>'
               : '<i>Add at least 2 consecutive dated periods in History to compute trends.</i>',
           ],
         },
@@ -1856,7 +1856,7 @@ export function formatGuideCard(topic = 'overview', lang = 'fa') {
             {
               heading: 'ثبت سریع با پیام متنی',
               lines: [
-                'از دکمه‌های منو استفاده کنید یا مستقیماً بنویسید:',
+                'از دکمه‌های منو استفاده کن یا مستقیماً بنویس:',
                 '• <code>امروز شروع پریود</code>',
                 '• <code>خونریزی متوسط، دل درد ۳/۵</code>',
                 '• <code>یادداشت: امروز خسته بودم</code>',
@@ -1885,7 +1885,7 @@ export function formatGuideCard(topic = 'overview', lang = 'fa') {
               lines: [
                 '• بدون ذخیره نام، شماره تماس یا موقعیت GPS.',
                 '• اعلان‌های خودکار بدون هیچ‌گونه داده سلامتی ارسال می‌شوند.',
-                `• از بخش ${ce('lock')} حریم خصوصی می‌توانید خروجی JSON بگیرید یا کل داده‌ها را پاک کنید.`,
+                `• از بخش ${ce('lock')} حریم خصوصی می‌تونی خروجی JSON بگیری یا کل داده‌ها رو پاک کنی.`,
               ],
             },
           ],
@@ -2081,7 +2081,7 @@ export function formatPostpartumSetupCard(user) {
         lines: isFa
           ? [
               'پیش‌بینی چرخه در دوران بهبودی متوقف می‌شود.',
-              '<i>تاریخ زایمان را وارد کنید یا بدون تاریخ ادامه دهید:</i>',
+              '<i>تاریخ زایمان را وارد کن یا بدون تاریخ ادامه بده:</i>',
             ]
           : [
               'Cycle predictions pause while your body recovers.',

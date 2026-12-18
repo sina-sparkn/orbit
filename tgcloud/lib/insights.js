@@ -369,7 +369,7 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
           titleEn: `${recentLogs.length} check-ins in the last 30 days`,
           titleFa: `${toPersianDigits(recentLogs.length)} ثبت در ۳۰ روز گذشته`,
           bodyEn: 'Each note or symptom you record adds clearer historical context over time.',
-          bodyFa: 'هر یادداشت یا علامتی که ثبت می‌کنید به ثبت دقیق‌تر سابقه شخصی شما کمک می‌کند.',
+          bodyFa: 'هر یادداشت یا علامتی که ثبت می‌کنی به ثبت دقیق‌تر سابقه شخصی شما کمک می‌کند.',
           evidenceCount: recentLogs.length,
         });
       }
