@@ -151,8 +151,8 @@ test('B1 — getCycleLengthStats and personal luteal shrinkage keep short luteal
   assert.equal(pl.sampleCount, 3);
   assert.equal(pl.rawMedian, 13);
   // Unrounded mean of [9, 13, 14] is 12; sampleVar = ((9-12)^2 + (13-12)^2 + (14-12)^2)/2 = 7
-  // pooledVar = (3*2.25 + 2*7)/5 = 4.15
-  assert.equal(pl.lutealVariance, 4.15);
+  // pooledVar with MEASURED_LUTEAL_PRIOR_VAR=4.0: (3*4.0 + 2*7)/5 = 5.2
+  assert.equal(pl.lutealVariance, 5.2);
   assert.equal(pl.lutealSource, 'personal');
 });
 

@@ -256,12 +256,29 @@ export function calculateCycleLengths(periods) {
 }
 
 const DEFAULT_HALF_LIFE_CYCLES = 4;
-const DEFAULT_LUTEAL_VARIANCE = 2.25; // SD ~ 1.5 days
+const DEFAULT_LUTEAL_VARIANCE = 2.25; // SD ~ 1.5 days (biological prior)
+const MEASURED_LUTEAL_PRIOR_VAR = 4.0; // SD = 2.0 days (includes FHM-1 detection noise)
 const EMPIRICAL_QUANTILE_MIN_N = 6;
 const CALIBRATION_MIN_N = 6;
 export const CALIBRATION_ENABLED = false;
 const DEFAULT_QUANTILE_LOW = 0.10;
 const DEFAULT_QUANTILE_HIGH = 0.90;
+
+// Two-sided 80% (one-sided p=0.90) Student-t critical values by degrees of freedom
+function studentTQuantile90(df) {
+  const table = {
+    1: 3.0777, 2: 1.8856, 3: 1.6377, 4: 1.5332, 5: 1.4759,
+    6: 1.4398, 7: 1.4149, 8: 1.3968, 9: 1.3830, 10: 1.3722,
+    11: 1.3634, 12: 1.3562, 13: 1.3502, 14: 1.3450, 15: 1.3406,
+    16: 1.3368, 17: 1.3334, 18: 1.3304, 19: 1.3277, 20: 1.3253,
+    25: 1.3163, 30: 1.3104,
+  };
+  const d = Math.max(1, Math.round(df));
+  if (table[d]) return table[d];
+  if (d > 30) return 1.2816;
+  if (d > 25) return 1.3104;
+  return 1.3163;
+}
 
 export const GROUP_CYCLE_PRIORS = {
   adult: {
@@ -441,8 +458,10 @@ export function computeAsymmetricInterval({
     method = 'shifted_log_normal';
   }
 
-  let lowerDays = Math.round(rawLow) - padding;
-  let upperDays = Math.round(rawHigh) + padding;
+  const nObs = Array.isArray(values) ? values.length : 0;
+  const infl = useEmpirical && nObs > 1 ? Math.sqrt((nObs + 1) / (nObs - 1)) : 1;
+  let lowerDays = Math.round(pointDays - (pointDays - rawLow) * infl) - padding;
+  let upperDays = Math.round(pointDays + (rawHigh - pointDays) * infl) + padding;
 
   if (lowerDays > pointDays - minHalfWidth) {
     lowerDays = pointDays - minHalfWidth;
@@ -1177,8 +1196,8 @@ export function predictCycle(periodsInput, options = {}) {
     const sampleVar = k >= 2
       ? extractedLutealValues.reduce((acc, v) => acc + ((v - unroundedMean) ** 2), 0) / (k - 1)
       : DEFAULT_LUTEAL_VARIANCE;
-    const pooledVar = ((3 * DEFAULT_LUTEAL_VARIANCE) + ((k - 1) * sampleVar)) / (3 + (k - 1));
-    const wPrior = Math.max(1.0, pooledVar / DEFAULT_LUTEAL_VARIANCE);
+    const pooledVar = ((3 * MEASURED_LUTEAL_PRIOR_VAR) + ((k - 1) * sampleVar)) / (3 + (k - 1));
+    const wPrior = Math.max(1.0, pooledVar / MEASURED_LUTEAL_PRIOR_VAR);
     const shrunkMean = ((wPrior * 13) + (k * rawMedian)) / (wPrior + k);
     const effectiveDays = Math.min(16, Math.max(10, Math.round(shrunkMean)));
     personalLuteal = {
@@ -1392,7 +1411,10 @@ export function predictCycle(periodsInput, options = {}) {
       if (confirmedOv.getTime() > todayUtc.getTime()) confirmedOv = todayUtc;
 
       nextPeriodPoint = addDays(confirmedOv, lutealDays);
-      let lutealSpread = Math.max(2, Math.round(1.28 * Math.sqrt(Math.max(1.0, effectiveLutealVar))));
+      const tDf = personalLuteal.sampleCount >= 2 ? Math.max(1, personalLuteal.sampleCount - 1) : 3;
+      const tCrit = studentTQuantile90(tDf);
+      const measuredLutVar = personalLuteal.sampleCount >= 2 ? effectiveLutealVar : MEASURED_LUTEAL_PRIOR_VAR;
+      let lutealSpread = Math.max(3, Math.round(tCrit * Math.sqrt(Math.max(1.0, measuredLutVar))));
       if (isPcosActive) {
         lutealSpread = Math.max(lutealSpread + 2, 5);
       }

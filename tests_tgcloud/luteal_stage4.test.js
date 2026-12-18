@@ -181,8 +181,8 @@ test('Stage 4 Post-Ovulation Recalculation — Confirmed shift overrides calenda
   assert.equal(predSympto.estimates.source, 'sympto_confirmed');
   assert.equal(formatISODate(predSympto.ovulationPoint), '2026-11-14');
   assert.equal(formatISODate(predSympto.nextPeriodPoint), '2026-11-27');
-  assert.equal(diffDays(predSympto.nextPeriodRange.start, predSympto.nextPeriodPoint), 2);
-  assert.equal(diffDays(predSympto.nextPeriodPoint, predSympto.nextPeriodRange.end), 2);
+  assert.equal(diffDays(predSympto.nextPeriodRange.start, predSympto.nextPeriodPoint), 3);
+  assert.equal(diffDays(predSympto.nextPeriodPoint, predSympto.nextPeriodRange.end), 3);
 
   // Check invariants remain intact after recalculation
   assert(predSympto.lastStart < predSympto.fertileRange.start);
