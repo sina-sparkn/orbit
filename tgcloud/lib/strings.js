@@ -481,7 +481,7 @@ export const COPY = {
   fa: {
     get welcomeBanner() {
       return (
-        `${ce('bloom')} <b>به Orbit خوش آمدید</b>\n` +
+        `${ce('bloom')} <b>به Orbit خوش آمدید</b> ${ce('bloom')}\n` +
         `<i>همراه آرام و خصوصی برای شناخت چرخه قاعدگی</i>\n` +
         `${CARD_DIVIDER}\n` +
         `<b>شروع استفاده</b>\n` +
