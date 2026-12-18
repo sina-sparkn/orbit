@@ -53,7 +53,7 @@ export const CE = {
   ruler: { id: '', fallback: '📏' },
   numbers: { id: '', fallback: '🔢' },
   spiralCal: { id: '', fallback: '🗓' },
-  back: { id: '', fallback: '🔙' },
+  back: { id: '', fallback: '⬅️' },
   next: { id: '', fallback: '➡️' },
   skip: { id: '', fallback: '⏭' },
   moon: { id: '', fallback: '🌙' },
@@ -96,6 +96,7 @@ export const CE = {
   dotPurple: { id: '', fallback: '🟣' },
   party: { id: '', fallback: '🎉' },
   milk: { id: '', fallback: '🥛' },
+  partner: { id: '', fallback: '👥' },
 };
 
 function escapeAttr(val) {
