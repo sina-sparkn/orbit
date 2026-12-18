@@ -345,6 +345,48 @@ export default async function (callbackQuery, ctx) {
       return;
     }
 
+    if (data === 'toggle_breastfeeding') {
+      const nextVal = !user.isBreastfeeding;
+      await setUserCyclePrefs(user, { isBreastfeeding: nextVal });
+      if (user.pushOn) {
+        const periodsList = await getUserPeriods(user.id);
+        await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
+      }
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? '🤱 شیردهی فعال شد (تخمین تخمک‌گذاری خاموش)' : 'وضعیت شیردهی خاموش شد')
+          : (nextVal ? '🤱 Breastfeeding ON (ovulation disabled)' : 'Breastfeeding OFF'),
+      );
+      await safeEditReplyMarkup({
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
+    if (data === 'toggle_pcos') {
+      const nextVal = !user.pcosDiagnosed;
+      await setUserCyclePrefs(user, { pcosDiagnosed: nextVal });
+      if (user.pushOn) {
+        const periodsList = await getUserPeriods(user.id);
+        await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
+      }
+      await answerCb(
+        callbackQuery.id,
+        isFa
+          ? (nextVal ? '🩺 وضعیت PCOS فعال شد (بازه پهن‌تر)' : 'وضعیت PCOS خاموش شد')
+          : (nextVal ? '🩺 PCOS profile ON (wider intervals)' : 'PCOS profile OFF'),
+      );
+      await safeEditReplyMarkup({
+        chat_id: chatId,
+        message_id: messageId,
+        reply_markup: settingsKeyboard(user),
+      });
+      return;
+    }
+
     // ----------------------------------------------------
     // 3. Proactive Scheduled Reminders & Actions (rm:*)
     // ----------------------------------------------------
@@ -1118,7 +1160,11 @@ export default async function (callbackQuery, ctx) {
         await safeEditOrSend(chatId, messageId, card.text, card.reply_markup);
         return;
       }
-      await setUserMode(user, targetMode);
+      const extra = {};
+      if ((targetMode === 'tracking' || targetMode === 'conceive') && isHormonalContraceptionMethod(user.contraceptionType)) {
+        extra.contraceptionType = null;
+      }
+      await setUserMode(user, targetMode, extra);
       const periodsList = await getUserPeriods(user.id);
       if (user.pushOn) {
         await syncSchedule(user, predictCycleForUser(periodsList, user)).catch(() => {});
@@ -1136,7 +1182,8 @@ export default async function (callbackQuery, ctx) {
 
     if (data.startsWith('mode:contra:')) {
       const contraType = data.slice(12);
-      await setUserMode(user, 'contraception', { contraceptionType: contraType });
+      const nextMode = isHormonalContraceptionMethod(contraType) || contraType === 'pill' ? 'contraception' : 'tracking';
+      await setUserMode(user, nextMode, { contraceptionType: contraType });
       const periodsList = await getUserPeriods(user.id);
       if (user.pushOn) {
         await syncSchedule(user, null).catch(() => {});
@@ -1386,7 +1433,12 @@ export default async function (callbackQuery, ctx) {
         if (arg === 'skip' || arg === 'next') {
           if (arg === 'skip') {
             await setUserCyclePrefs(user, { contraceptionType: null });
-          } else if (user.contraceptionType && isHormonalContraceptionMethod(user.contraceptionType) && user.mode !== 'pregnancy') {
+          } else if (
+            user.contraceptionType &&
+            isHormonalContraceptionMethod(user.contraceptionType) &&
+            user.mode !== 'pregnancy' &&
+            user.mode !== 'postpartum'
+          ) {
             await setUserMode(user, 'contraception', { contraceptionType: user.contraceptionType });
           }
           await answerCb(callbackQuery.id);
@@ -1396,6 +1448,20 @@ export default async function (callbackQuery, ctx) {
         }
         const nextType = user.contraceptionType === arg ? null : arg;
         await setUserCyclePrefs(user, { contraceptionType: nextType });
+        await answerCb(callbackQuery.id);
+        await renderStep('clue_bc', user, chatId, false, messageId);
+        return;
+      }
+
+      if (action === 'safety') {
+        if (arg === 'postpartum') {
+          const nextMode = user.mode === 'postpartum' ? 'tracking' : 'postpartum';
+          await setUserMode(user, nextMode);
+        } else if (arg === 'breastfeeding') {
+          await setUserCyclePrefs(user, { isBreastfeeding: !user.isBreastfeeding });
+        } else if (arg === 'pcos') {
+          await setUserCyclePrefs(user, { pcosDiagnosed: !user.pcosDiagnosed });
+        }
         await answerCb(callbackQuery.id);
         await renderStep('clue_bc', user, chatId, false, messageId);
         return;

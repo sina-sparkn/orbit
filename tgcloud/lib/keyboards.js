@@ -324,7 +324,7 @@ export function clueBleedDaysKeyboard(selectedDays = 4, lang = 'fa') {
   };
 }
 
-export function clueBirthControlKeyboard(currentBc = null, lang = 'fa') {
+export function clueBirthControlKeyboard(currentBc = null, lang = 'fa', safety = {}) {
   const isFa = lang === 'fa';
   const rows = [];
   for (let i = 0; i < CLUE_BIRTH_CONTROL_METHODS.length; i += 2) {
@@ -343,6 +343,28 @@ export function clueBirthControlKeyboard(currentBc = null, lang = 'fa') {
     }
     rows.push(row);
   }
+  const isPostpartum = Boolean(safety?.isPostpartum);
+  const isBreastfeeding = Boolean(safety?.isBreastfeeding);
+  const isPcos = Boolean(safety?.pcosDiagnosed);
+  rows.push([
+    eBtn(`${isPostpartum ? '✓ ' : ''}${isFa ? 'پس از زایمان' : 'Postpartum'}`, {
+      callbackData: 'ob:safety:postpartum',
+      style: isPostpartum ? 'success' : null,
+      icon: 'baby',
+    }),
+    eBtn(`${isBreastfeeding ? '✓ ' : ''}${isFa ? 'شیردهی' : 'Breastfeeding'}`, {
+      callbackData: 'ob:safety:breastfeeding',
+      style: isBreastfeeding ? 'success' : null,
+      icon: 'baby',
+    }),
+  ]);
+  rows.push([
+    eBtn(`${isPcos ? '✓ ' : ''}${isFa ? 'تشخیص PCOS (تخمدان پلی‌کیستیک)' : 'PCOS diagnosed'}`, {
+      callbackData: 'ob:safety:pcos',
+      style: isPcos ? 'success' : null,
+      icon: 'stethoscope',
+    }),
+  ]);
   rows.push([
     eBtn(isFa ? 'ترجیح می‌دهم نگویم' : 'Prefer not to share', { callbackData: 'ob:bc:skip', icon: 'lock' }),
     eBtn(isFa ? 'ادامه' : 'Next', { callbackData: 'ob:bc:next', style: 'primary', icon: 'next' }),
@@ -833,6 +855,34 @@ export function settingsKeyboard(user) {
           : `Pregnancy: ${user.isPregnant ? 'ON' : 'OFF'}`,
         { callbackData: 'toggle_pregnancy', icon: 'pregnant' },
       ),
+    ],
+    [
+      eBtn(
+        isFa
+          ? `شیردهی: ${user.isBreastfeeding ? 'روشن' : 'خاموش'}`
+          : `Breastfeeding: ${user.isBreastfeeding ? 'ON' : 'OFF'}`,
+        {
+          callbackData: 'toggle_breastfeeding',
+          style: user.isBreastfeeding ? 'success' : null,
+          icon: 'baby',
+        },
+      ),
+      eBtn(
+        isFa
+          ? `PCOS: ${user.pcosDiagnosed ? 'روشن' : 'خاموش'}`
+          : `PCOS: ${user.pcosDiagnosed ? 'ON' : 'OFF'}`,
+        {
+          callbackData: 'toggle_pcos',
+          style: user.pcosDiagnosed ? 'success' : null,
+          icon: 'stethoscope',
+        },
+      ),
+    ],
+    [
+      eBtn(isFa ? 'حالت چرخه / پیشگیری / پس از زایمان' : 'Modes, Postpartum & Birth Control', {
+        callbackData: 'menu:modes',
+        icon: 'refresh',
+      }),
     ],
     [
       eBtn(isFa ? 'اشتراک با پارتنر' : 'Partner Sharing', {

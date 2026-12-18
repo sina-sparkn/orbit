@@ -46,6 +46,7 @@ import {
   formatSexLabel,
   formatPmsList,
   formatConfidenceLabel,
+  formatFertilityLevelLabel,
   formatCyclePhase,
   getEstimatesFooter,
   toPersianDigits,
@@ -1045,12 +1046,23 @@ export function formatStatusCard(user, periodsList = [], todayStr = null) {
   }
 
   const confExplain = isFa ? pred.confidenceFactors.summaryFa : pred.confidenceFactors.summaryEn;
+  const fertAssess = pred.fertilityAssessment || null;
+  const fertLabel = fertAssess ? formatFertilityLevelLabel(fertAssess.level, lang) : '';
+  const fertExplain = fertAssess ? (isFa ? fertAssess.explanationFa : fertAssess.explanationEn) : '';
   const confLines = [
     isFa
       ? `<b>سطح اطمینان:</b> ${formatConfidenceLabel(pred.confidence, 'fa')}`
       : `<b>Confidence:</b> ${pred.confidence}`,
     `<i>${escapeHtml(confExplain)}</i>`,
   ];
+  if (fertLabel) {
+    confLines.push(
+      isFa
+        ? `<b>باروری امروز:</b> ${escapeHtml(fertLabel)}`
+        : `<b>Today's fertility:</b> ${escapeHtml(fertLabel)}`,
+    );
+    if (fertExplain) confLines.push(`<i>${escapeHtml(fertExplain)}</i>`);
+  }
   const regNote = localizeRegularityNote(pred.stats, user, lang);
   if (regNote) {
     confLines.push(`${ce('info')} <i>${escapeHtml(regNote)}</i>`);
@@ -1153,6 +1165,13 @@ export function formatStatusPhotoCaption(
             ],
       };
 
+  const fertilityLevelStr = model.fertilityAssessment
+    ? formatFertilityLevelLabel(model.fertilityAssessment.level, lang)
+    : phaseCopy.fertility;
+  const lowConfNoteLine = model.prediction?.confidenceFactors?.isLowConfidenceFlag
+    ? [isFa ? `⚠️ <i>پیش‌بینی کم‌اعتماد (بازه پهن‌تر)</i>` : `⚠️ <i>Low-confidence prediction (widened window)</i>`]
+    : [];
+
   const rawCaption = renderStructuredCard({
     header: isFa ? `${ce('sparkle')} <b>وضعیت فعلی چرخه · Orbit</b>` : `${ce('sparkle')} <b>OrbitCycleBot · Current Cycle Status</b>`,
     subtitle: `<i>${escapeHtml(dateLabel)}</i>`,
@@ -1163,12 +1182,14 @@ export function formatStatusPhotoCaption(
           ? [
               `<b>روز ${toPersianDigits(model.rawCycleDay)}</b> از ~${toPersianDigits(model.cycleLen)} روز`,
               `${escapeHtml(phaseCopy.title)}${model.isPmsWindow ? ' · 🟠 پنجره PMS' : ''}`,
-              `باروری تخمینی: ${escapeHtml(phaseCopy.fertility)}`,
+              `باروری امروز: ${escapeHtml(fertilityLevelStr)}`,
+              ...lowConfNoteLine,
             ]
           : [
               `<b>Day ${model.rawCycleDay}</b> of ~${model.cycleLen} days`,
               `${escapeHtml(phaseCopy.title)}${model.isPmsWindow ? ' · 🟠 PMS window' : ''}`,
-              `Estimated fertility: ${escapeHtml(phaseCopy.fertility)}`,
+              `Today's fertility: ${escapeHtml(fertilityLevelStr)}`,
+              ...lowConfNoteLine,
             ],
       },
       nextSection,

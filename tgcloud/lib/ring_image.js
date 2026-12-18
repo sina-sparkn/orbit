@@ -410,7 +410,7 @@ export function renderRing(model, { progress = 1, lang = 'fa', size = 640 } = {}
   const pmsEndDay = hasPms ? Math.min(cycleLen, pmsRangeModel.endDay) : 0;
 
   const lutEndDay = hasPms ? Math.min(cycleLen, pmsStartDay - 1) : cycleLen;
-  const hasLuteal = lutStartDay <= lutEndDay;
+  const hasLuteal = !model.prediction?.safetyFlags?.suppressOvulation && lutStartDay <= lutEndDay;
   const lStart = dayToAngle(lutStartDay - 0.25, cycleLen);
   const lEndFull = dayToAngle(lutEndDay + 0.35, cycleLen);
   const lCurEnd = lStart + (lEndFull - lStart) * tMid;

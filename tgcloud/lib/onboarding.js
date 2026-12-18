@@ -75,7 +75,14 @@ export async function renderStep(step, user, chatId, isResume = false, messageId
     const activeDesc = selectedId && descs[selectedId]
       ? `\n\n📌 <b>${escapeHtml(getContraceptionLabel(selectedId, lang))}:</b> ${escapeHtml(descs[selectedId])}`
       : '';
-    await render(prefix + copy.clueBcPrompt + activeDesc, clueBirthControlKeyboard(selectedId, lang));
+    await render(
+      prefix + copy.clueBcPrompt + activeDesc,
+      clueBirthControlKeyboard(selectedId, lang, {
+        isPostpartum: user?.mode === 'postpartum',
+        isBreastfeeding: Boolean(user?.isBreastfeeding),
+        pcosDiagnosed: Boolean(user?.pcosDiagnosed),
+      }),
+    );
   } else if (step === 'privacy') {
     await render(prefix + copy.privacyStep, privacyKeyboard(lang));
   } else if (step === 'age_band') {

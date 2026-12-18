@@ -230,10 +230,10 @@ export const COPY = {
     },
     get clueBcPrompt() {
       return (
-        `${ce('pill')} <b>Contraception</b>\n` +
+        `${ce('pill')} <b>Contraception & Health Context</b>\n` +
         `${CARD_DIVIDER}\n` +
-        `Are you currently using any birth control method?\n` +
-        `<i>Hormonal methods pause natural ovulation estimates automatically.</i>`
+        `Select any birth control method or health situation that applies right now.\n` +
+        `<i>Hormonal contraception, postpartum recovery, breastfeeding, and PCOS directly shape safety margins and whether ovulation estimates are shown.</i>`
       );
     },
     get clueTzPrompt() {
@@ -522,10 +522,10 @@ export const COPY = {
     },
     get clueBcPrompt() {
       return (
-        `${ce('pill')} <b>روش پیشگیری</b>\n` +
+        `${ce('pill')} <b>روش پیشگیری و وضعیت سلامت</b>\n` +
         `${CARD_DIVIDER}\n` +
-        `آیا در حال حاضر از روش پیشگیری از بارداری استفاده می‌کنید؟\n` +
-        `<i>در روش‌های هورمونی، پیش‌بینی تخمک‌گذاری طبیعی به‌صورت خودکار متوقف می‌شود.</i>`
+        `اگر از روش پیشگیری استفاده می‌کنید یا در وضعیت خاصی هستید انتخاب کنید.\n` +
+        `<i>روش‌های هورمونی، پس از زایمان، شیردهی و PCOS بر ایمنی پیش‌بینی و نمایش تخمین تخمک‌گذاری اثر می‌گذارند.</i>`
       );
     },
     get clueTzPrompt() {

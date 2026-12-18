@@ -62,22 +62,39 @@ export function getUserToday(user) {
   }
 }
 
+function parseDecryptedBool(val) {
+  return val === true || val === 1 || val === '1' || val === 'true';
+}
+
 async function decodeUserRow(row) {
   if (!row) return row;
-  if (!(await hasEncryptionKey())) return row;
+  if (!(await hasEncryptionKey())) {
+    return {
+      ...row,
+      isBreastfeeding: parseDecryptedBool(row.isBreastfeeding),
+      pcosDiagnosed: parseDecryptedBool(row.pcosDiagnosed),
+    };
+  }
   const aad = `users:${row.id}`;
   return {
     ...row,
     contraceptionType: await decryptField(row.contraceptionType, null, aad),
     pregnancyDueDate: await decryptField(row.pregnancyDueDate, null, aad),
     postpartumDate: await decryptField(row.postpartumDate, null, aad),
+    isBreastfeeding: parseDecryptedBool(await decryptField(row.isBreastfeeding, null, aad)),
+    pcosDiagnosed: parseDecryptedBool(await decryptField(row.pcosDiagnosed, null, aad)),
   };
 }
 
 async function encodeUserPrefsPatch(userId, patch) {
-  if (!(await hasEncryptionKey())) return patch;
-  const aad = `users:${userId}`;
   const out = { ...patch };
+  const serializeBool = (val) => (val ? 'true' : 'false');
+  if (!(await hasEncryptionKey())) {
+    if (out.isBreastfeeding !== undefined) out.isBreastfeeding = serializeBool(out.isBreastfeeding);
+    if (out.pcosDiagnosed !== undefined) out.pcosDiagnosed = serializeBool(out.pcosDiagnosed);
+    return out;
+  }
+  const aad = `users:${userId}`;
   if (out.contraceptionType !== undefined && out.contraceptionType !== null) {
     out.contraceptionType = await encryptField(out.contraceptionType, null, aad);
   }
@@ -86,6 +103,12 @@ async function encodeUserPrefsPatch(userId, patch) {
   }
   if (out.postpartumDate !== undefined && out.postpartumDate !== null) {
     out.postpartumDate = await encryptField(out.postpartumDate, null, aad);
+  }
+  if (out.isBreastfeeding !== undefined && out.isBreastfeeding !== null) {
+    out.isBreastfeeding = await encryptField(serializeBool(out.isBreastfeeding), null, aad);
+  }
+  if (out.pcosDiagnosed !== undefined && out.pcosDiagnosed !== null) {
+    out.pcosDiagnosed = await encryptField(serializeBool(out.pcosDiagnosed), null, aad);
   }
   return out;
 }
@@ -203,6 +226,8 @@ export async function setUserCyclePrefs(user, prefs) {
   if (prefs.fertileMsgsOn !== undefined) updateObj.fertileMsgsOn = Boolean(prefs.fertileMsgsOn);
   if (prefs.isTeen !== undefined) updateObj.isTeen = Boolean(prefs.isTeen);
   if (prefs.isPregnant !== undefined) updateObj.isPregnant = Boolean(prefs.isPregnant);
+  if (prefs.isBreastfeeding !== undefined) updateObj.isBreastfeeding = Boolean(prefs.isBreastfeeding);
+  if (prefs.pcosDiagnosed !== undefined) updateObj.pcosDiagnosed = Boolean(prefs.pcosDiagnosed);
   if (prefs.mode !== undefined) updateObj.mode = prefs.mode;
   if (prefs.contraceptionType !== undefined) updateObj.contraceptionType = prefs.contraceptionType;
   if (prefs.pregnancyDueDate !== undefined) updateObj.pregnancyDueDate = prefs.pregnancyDueDate;
@@ -351,12 +376,20 @@ export async function migrateUserHealthRecords(userId) {
     const needsUser =
       (userRow.contraceptionType && !isEncryptedValue(userRow.contraceptionType)) ||
       (userRow.pregnancyDueDate && !isEncryptedValue(userRow.pregnancyDueDate)) ||
-      (userRow.postpartumDate && !isEncryptedValue(userRow.postpartumDate));
+      (userRow.postpartumDate && !isEncryptedValue(userRow.postpartumDate)) ||
+      (userRow.isBreastfeeding !== null && userRow.isBreastfeeding !== undefined && !isEncryptedValue(userRow.isBreastfeeding)) ||
+      (userRow.pcosDiagnosed !== null && userRow.pcosDiagnosed !== undefined && !isEncryptedValue(userRow.pcosDiagnosed));
     if (needsUser) {
       const patch = {};
       if (userRow.contraceptionType && !isEncryptedValue(userRow.contraceptionType)) patch.contraceptionType = userRow.contraceptionType;
       if (userRow.pregnancyDueDate && !isEncryptedValue(userRow.pregnancyDueDate)) patch.pregnancyDueDate = userRow.pregnancyDueDate;
       if (userRow.postpartumDate && !isEncryptedValue(userRow.postpartumDate)) patch.postpartumDate = userRow.postpartumDate;
+      if (userRow.isBreastfeeding !== null && userRow.isBreastfeeding !== undefined && !isEncryptedValue(userRow.isBreastfeeding)) {
+        patch.isBreastfeeding = parseDecryptedBool(userRow.isBreastfeeding);
+      }
+      if (userRow.pcosDiagnosed !== null && userRow.pcosDiagnosed !== undefined && !isEncryptedValue(userRow.pcosDiagnosed)) {
+        patch.pcosDiagnosed = parseDecryptedBool(userRow.pcosDiagnosed);
+      }
       const encoded = await encodeUserPrefsPatch(userId, patch);
       const verified = await decodeUserRow({ ...userRow, ...encoded });
       if (verified.pregnancyDueDate !== userRow.pregnancyDueDate || verified.postpartumDate !== userRow.postpartumDate) {
@@ -476,6 +509,11 @@ export function predictCycleForUser(periodsList, user, todayInput = null, option
     isTeen: Boolean(user?.isTeen),
     isPregnant: Boolean(user?.isPregnant),
     mode: user?.mode || 'tracking',
+    contraceptionType: user?.contraceptionType ?? null,
+    hormonalContraception: options.hormonalContraception,
+    postpartum: options.postpartum ?? (user?.mode === 'postpartum'),
+    breastfeeding: options.breastfeeding ?? Boolean(user?.isBreastfeeding),
+    pcosDiagnosed: options.pcosDiagnosed ?? Boolean(user?.pcosDiagnosed),
     userTypicalLength: user?.typicalCycleLength ?? null,
     isApproximate: Boolean(user?.isApproximatePeriod),
     lutealDays: user?.lutealPhaseLength,
@@ -865,6 +903,8 @@ export async function exportUserData(user, options = {}) {
       fertileMsgsOn: decodedUser.fertileMsgsOn,
       isTeen: decodedUser.isTeen,
       isPregnant: decodedUser.isPregnant,
+      isBreastfeeding: Boolean(decodedUser.isBreastfeeding),
+      pcosDiagnosed: Boolean(decodedUser.pcosDiagnosed),
       predictionsPaused: decodedUser.predictionsPaused,
       mode: decodedUser.mode || 'tracking',
       contraceptionType: decodedUser.contraceptionType || null,

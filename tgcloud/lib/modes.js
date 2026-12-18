@@ -1,6 +1,13 @@
 // tgcloud/lib/modes.js — Bilingual (en/fa) tracking modes, pregnancy calculations, and life stage customization.
 
-import { parseISODate, formatISODate, addDays, diffDays, formatDisplayDate } from './cycle.js';
+import {
+  parseISODate,
+  formatISODate,
+  addDays,
+  diffDays,
+  formatDisplayDate,
+  isHormonalContraceptionActive,
+} from './cycle.js';
 import { DISCLAIMER_SHORT, getDisclaimer, formatLocalizedDate, toPersianDigits } from './i18n.js';
 
 export const TRACKING_MODES = {
@@ -181,6 +188,8 @@ export function isHormonalContraceptionMethod(type) {
   const entry = CLUE_BIRTH_CONTROL_METHODS.find((m) => m.id === type);
   return entry ? entry.hormonal : false;
 }
+
+export { isHormonalContraceptionActive };
 
 export function getContraceptionLabel(type, lang = 'fa') {
   if (lang === 'fa') return CONTRACEPTION_TYPES_FA[type] || 'روش پیشگیری';

@@ -199,90 +199,124 @@ export function formatSymptomLabel(symptom, lang = 'fa') {
   return SYMPTOM_LABELS_EN[symptom] || symptom;
 }
 
+export const FERTILITY_LEVEL_LABELS = {
+  en: {
+    low: 'Lower (estimate)',
+    medium: 'Medium (estimate)',
+    high: 'High (estimate)',
+    uncertain: 'Uncertain',
+  },
+  fa: {
+    low: 'کمتر (تخمینی)',
+    medium: 'متوسط (تخمینی)',
+    high: 'بالا (تخمینی)',
+    uncertain: 'نامطمئن',
+  },
+};
+
+export function formatFertilityLevelLabel(level = 'uncertain', lang = 'fa') {
+  const catalog = FERTILITY_LEVEL_LABELS[lang === 'en' ? 'en' : 'fa'];
+  return catalog[level] || catalog.uncertain;
+}
+
 export const PHASE_INFO_COPY = {
   en: {
+    tracking: {
+      title: 'Cycle Tracking',
+      fertility: 'Uncertain',
+      tip: 'Continue logging bleeding and symptoms — ovulation predictions are disabled for your active mode.',
+      happening: 'Your cycle history is recorded while fertility and ovulation predictions stay paused.',
+      energy: 'Day-to-day energy and mood still give helpful personal context.',
+    },
     menstrual: {
       title: 'Menstrual Phase',
-      fertility: 'Low',
+      fertility: 'Lower early on',
       tip: 'Rest when needed, stay hydrated, and use gentle warmth if cramps appear.',
       happening: 'Your uterine lining is shedding and hormone levels are at their baseline.',
       energy: 'Energy is often lower early on and gradually steadies toward the end of bleeding.',
     },
     follicular: {
       title: 'Follicular Phase',
-      fertility: 'Low',
+      fertility: 'Medium / variable',
       tip: 'Estrogen is rising — energy and focus often start returning.',
       happening: 'Ovarian follicles mature while estrogen steadily builds a fresh uterine lining.',
       energy: 'Clearer focus, lighter mood, and rising physical stamina are common.',
     },
     fertile: {
       title: 'Fertile Window',
-      fertility: 'Higher (est.)',
+      fertility: 'High (est.)',
       tip: 'Cervical fluid often becomes clearer or stretchier around these days.',
       happening: 'Estrogen peaks as your body approaches ovulation.',
       energy: 'Many people notice peak energy, sociability, and higher libido.',
     },
     ovulatory: {
       title: 'Ovulatory Phase',
-      fertility: 'Peak window (est.)',
+      fertility: 'High (est.)',
       tip: 'Stay hydrated and note any mid-cycle sensations or fluid changes.',
       happening: 'LH surges and an egg may be released around this estimated window.',
       energy: 'Energy and confidence typically feel elevated around mid-cycle.',
     },
     luteal: {
       title: 'Luteal Phase',
-      fertility: 'Low',
+      fertility: 'Uncertain unless confirmed',
       tip: 'Wind down earlier, eat regular balanced meals, and note PMS shifts.',
       happening: 'Progesterone rises to support the lining until bleeding begins or hormones drop.',
       energy: 'Energy often softens, and cravings, bloating, or mood sensitivity can appear.',
     },
     late: {
       title: 'Late Period',
-      fertility: 'Low',
+      fertility: 'Uncertain',
       tip: 'Stress, sleep, or travel can naturally shift timing — log when bleeding starts.',
       happening: 'Your cycle has passed its estimated start range, which can happen from normal variation.',
       energy: 'Continue calm tracking and update your log once your next cycle begins.',
     },
   },
   fa: {
+    tracking: {
+      title: 'در حال ردیابی',
+      fertility: 'نامطمئن',
+      tip: 'ثبت خونریزی و علائم را ادامه دهید — تخمین تخمک‌گذاری در وضعیت فعلی غیرفعال است.',
+      happening: 'تاریخچه چرخه شما ذخیره می‌شود و پیش‌بینی تخمک‌گذاری متوقف مانده است.',
+      energy: 'ثبت انرژی و حال‌وهوا همچنان برای شناخت الگوی شخصی مفید است.',
+    },
     menstrual: {
       title: 'فاز قاعدگی',
-      fertility: 'پایین',
+      fertility: 'کمتر در روزهای اول',
       tip: 'در صورت نیاز استراحت کنید، آب کافی بنوشید و برای دل‌درد از گرمای ملایم کمک بگیرید.',
       happening: 'دیواره رحم در حال ریزش است و سطح هورمون‌ها در پایین‌ترین میزان چرخه قرار دارد.',
       energy: 'انرژی معمولاً در روزهای اول کمتر است و به‌تدریج متعادل‌تر می‌شود.',
     },
     follicular: {
       title: 'فاز فولیکولار',
-      fertility: 'پایین',
+      fertility: 'متغیر / متوسط',
       tip: 'استروژن در حال افزایش است — انرژی و تمرکز معمولاً رو به بهبود می‌رود.',
       happening: 'فولیکول‌های تخمدان رشد می‌کنند و دیواره جدید رحم شکل می‌گیرد.',
       energy: 'تمرکز بهتر، حال‌وهوای آرام‌تر و افزایش تدریجی توان بدنی رایج است.',
     },
     fertile: {
       title: 'پنجره باروری',
-      fertility: 'احتمال بیشتر (تخمینی)',
+      fertility: 'بالا (تخمینی)',
       tip: 'در این روزها ممکن است ترشحات شفاف‌تر یا کشسان‌تر شوند.',
       happening: 'استروژن به اوج نزدیک می‌شود و بدن برای تخمک‌گذاری آماده می‌گردد.',
       energy: 'بسیاری از افراد افزایش انرژی، نشاط و میل را در این بازه تجربه می‌کنند.',
     },
     ovulatory: {
       title: 'فاز تخمک‌گذاری',
-      fertility: 'اوج بازه تخمینی',
+      fertility: 'بالا (تخمینی)',
       tip: 'آب کافی بنوشید و تغییرات میانه چرخه یا ترشحات را ثبت کنید.',
       happening: 'هورمون LH افزایش می‌یابد و تخمک‌گذاری حدود این بازه تخمینی رخ می‌دهد.',
       energy: 'انرژی و سرزندگی در میانه چرخه اغلب در بالاترین حد است.',
     },
     luteal: {
       title: 'فاز لوتئال',
-      fertility: 'پایین',
+      fertility: 'نامطمئن تا زمان تأیید',
       tip: 'خواب منظم‌تر، وعده‌های سبک و ثبت علائم PMS می‌تواند کمک‌کننده باشد.',
       happening: 'پروژسترون افزایش می‌یابد و بدن تا شروع چرخه بعد یا کاهش هورمون‌ها آماده می‌شود.',
       energy: 'انرژی معمولاً آرام‌تر می‌شود و ممکن است نفخ، هوس غذایی یا حساسیت خلقی دیده شود.',
     },
     late: {
       title: 'تاخیر در شروع پریود',
-      fertility: 'پایین',
+      fertility: 'نامطمئن',
       tip: 'استرس، تغییر خواب یا سفر می‌تواند زمان‌بندی را جابه‌جا کند — هر زمان شروع شد ثبت کنید.',
       happening: 'چرخه از بازه تخمینی عبور کرده است که اغلب ناشی از نوسان طبیعی بدن است.',
       energy: 'ثبت روزانه را با آرامش ادامه دهید و شروع چرخه جدید را یادداشت کنید.',

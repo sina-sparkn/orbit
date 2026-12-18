@@ -10,6 +10,7 @@ const PHASE_KEY_MAP = {
   'Ovulatory Phase': 'ovulatory',
   'Luteal Phase': 'luteal',
   'Late Period': 'late',
+  Tracking: 'tracking',
 };
 
 /**
@@ -33,6 +34,11 @@ export function buildRingModel(user, periodsList, todayStr) {
     today: todayD,
     isTeen: Boolean(user?.isTeen),
     isPregnant: Boolean(user?.isPregnant),
+    mode: user?.mode || 'tracking',
+    contraceptionType: user?.contraceptionType ?? null,
+    postpartum: user?.mode === 'postpartum',
+    breastfeeding: Boolean(user?.isBreastfeeding),
+    pcosDiagnosed: Boolean(user?.pcosDiagnosed),
     userTypicalLength: user?.typicalCycleLength ?? null,
     isApproximate: Boolean(user?.isApproximatePeriod),
     lutealDays: user?.lutealPhaseLength,
@@ -60,13 +66,21 @@ export function buildRingModel(user, periodsList, todayStr) {
   }
   periodLen = Math.min(periodLen, cycleLen);
 
-  const rawFertStart = diffDays(pred.lastStart, pred.fertileRange.start) + 1;
-  const rawFertEnd = diffDays(pred.lastStart, pred.fertileRange.end) + 1;
-  const fertileStart = Math.max(1, Math.min(cycleLen, rawFertStart));
-  const fertileEnd = Math.max(fertileStart, Math.min(cycleLen, rawFertEnd));
+  let fertile = null;
+  let fertileEnd = periodLen;
+  if (pred.fertileRange?.start && pred.fertileRange?.end) {
+    const rawFertStart = diffDays(pred.lastStart, pred.fertileRange.start) + 1;
+    const rawFertEnd = diffDays(pred.lastStart, pred.fertileRange.end) + 1;
+    const fertileStart = Math.max(1, Math.min(cycleLen, rawFertStart));
+    fertileEnd = Math.max(fertileStart, Math.min(cycleLen, rawFertEnd));
+    fertile = { startDay: fertileStart, endDay: fertileEnd };
+  }
 
-  const rawOvDay = diffDays(pred.lastStart, pred.ovulationPoint) + 1;
-  const ovulationDay = Math.max(1, Math.min(cycleLen, rawOvDay));
+  let ovulationDay = null;
+  if (pred.ovulationPoint) {
+    const rawOvDay = diffDays(pred.lastStart, pred.ovulationPoint) + 1;
+    ovulationDay = Math.max(1, Math.min(cycleLen, rawOvDay));
+  }
 
   let pms = null;
   if (pred.pmsRange?.start && pred.pmsRange?.end) {
@@ -96,10 +110,7 @@ export function buildRingModel(user, periodsList, todayStr) {
     rawCycleDay,
     cycleLen,
     periodLen,
-    fertile: {
-      startDay: fertileStart,
-      endDay: fertileEnd,
-    },
+    fertile,
     ovulationDay,
     pms,
     isPmsWindow: Boolean(pms && !isLate && rawCycleDay >= pms.startDay && rawCycleDay <= pms.endDay),
@@ -108,6 +119,8 @@ export function buildRingModel(user, periodsList, todayStr) {
     daysLate: pred.daysLate || 0,
     phaseKey,
     phase,
+    fertilityLevel: pred.fertilityLevel,
+    fertilityAssessment: pred.fertilityAssessment,
     prediction: pred,
   };
 }

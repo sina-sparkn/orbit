@@ -24,6 +24,8 @@ export const users = table('users', {
   contraceptionType:  text('contraception_type'),
   pregnancyDueDate:   text('pregnancy_due_date'),
   postpartumDate:     text('postpartum_date'),
+  isBreastfeeding:    text('is_breastfeeding'),
+  pcosDiagnosed:      text('pcos_diagnosed'),
   lutealPhaseLength:  integer('luteal_phase_length').default(14),
   // --- Phase 3: Proactive Notifications & Cloudflare Relay ---
   pushOn:              boolean('push_on').default(false),

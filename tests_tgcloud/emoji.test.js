@@ -258,6 +258,9 @@ test('Emoji — Keyboards move leading emoji into icon, preserve reply text for 
       lock: '118',
       pregnant: '119',
       handshake: '120',
+      baby: '121',
+      stethoscope: '122',
+      refresh: '123',
     },
     () => {
       UI_CONFIG.enableCustomEmoji = true;

@@ -1,6 +1,14 @@
 // tgcloud/lib/reminders.js — Pure catch-up banner builder and Cloudflare Worker proactive schedule builder.
 
-import { parseISODate, formatISODate, diffDays, formatDisplayDate, formatDateRange, addDays } from './cycle.js';
+import {
+  parseISODate,
+  formatISODate,
+  diffDays,
+  formatDisplayDate,
+  formatDateRange,
+  addDays,
+  isHormonalContraceptionActive,
+} from './cycle.js';
 import { formatLocalizedDate, formatLocalizedDateRange, toPersianDigits } from './i18n.js';
 
 /**
@@ -56,8 +64,14 @@ export function getCatchUpBanners(user, prediction, todayInput = new Date()) {
     }
   }
 
+  const fertileSuppressed =
+    isHormonalContraceptionActive({ mode: user?.mode, contraceptionType: user?.contraceptionType }) ||
+    user?.mode === 'postpartum' ||
+    Boolean(user?.isBreastfeeding) ||
+    Boolean(prediction.safetyFlags?.suppressOvulation);
+
   // 3. Fertile Window Banner (Opt-in only via user.fertileMsgsOn)
-  if (user.fertileMsgsOn && prediction.fertileRange && prediction.fertileRange.start && prediction.fertileRange.end) {
+  if (!fertileSuppressed && user.fertileMsgsOn && prediction.fertileRange && prediction.fertileRange.start && prediction.fertileRange.end) {
     const isWithinFertile =
       today.getTime() >= prediction.fertileRange.start.getTime() &&
       today.getTime() <= prediction.fertileRange.end.getTime();
@@ -262,6 +276,12 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
 
   // 2. Cycle-related predictions
   const isPregnantMode = user.isPregnant || user.mode === 'pregnancy';
+  const isFertileSuppressed =
+    isPregnantMode ||
+    user.mode === 'postpartum' ||
+    Boolean(user.isBreastfeeding) ||
+    isHormonalContraceptionActive({ mode: user.mode, contraceptionType: user.contraceptionType }) ||
+    Boolean(prediction?.safetyFlags?.suppressOvulation);
   if (!isPregnantMode && !user.predictionsPaused && user.remindersOn && prediction) {
     // A. Period Soon
     if (prediction.nextPeriodRange?.start) {
@@ -309,7 +329,7 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
     }
 
     // C. Fertile Window Start (Opt-in via user.fertileMsgsOn)
-    if (user.fertileMsgsOn && prediction.fertileRange?.start) {
+    if (!isFertileSuppressed && user.fertileMsgsOn && prediction.fertileRange?.start) {
       const targetDate = prediction.fertileRange.start;
       const fertileUtc = localToUtc(
         targetDate.getUTCFullYear(),

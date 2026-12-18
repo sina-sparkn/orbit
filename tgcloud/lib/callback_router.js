@@ -22,6 +22,8 @@ export const CALLBACK_ROUTES = [
   { id: 'toggle_fertile', match: (d) => d === 'toggle_fertile' },
   { id: 'toggle_teen', match: (d) => d === 'toggle_teen' },
   { id: 'toggle_pregnancy', match: (d) => d === 'toggle_pregnancy' },
+  { id: 'toggle_breastfeeding', match: (d) => d === 'toggle_breastfeeding' },
+  { id: 'toggle_pcos', match: (d) => d === 'toggle_pcos' },
 
   // 3. Daily symptom / flow / mood / pain / fluid / note logging
   { id: 'log_open', match: (d) => d.startsWith('log_open:') },
@@ -123,6 +125,7 @@ export const CALLBACK_ROUTES = [
   { id: 'ob:track', match: (d) => d.startsWith('ob:track:') },
   { id: 'ob:bleed', match: (d) => d.startsWith('ob:bleed:') },
   { id: 'ob:bc', match: (d) => d.startsWith('ob:bc:') },
+  { id: 'ob:safety', match: (d) => d.startsWith('ob:safety:') },
   { id: 'ob:rem_opt', match: (d) => d.startsWith('ob:rem_opt:') },
   { id: 'ob:age', match: (d) => d.startsWith('ob:age:') },
   {
