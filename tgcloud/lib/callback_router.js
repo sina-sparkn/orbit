@@ -95,9 +95,13 @@ export const CALLBACK_ROUTES = [
   { id: 'quick_log:confirm', match: (d) => d === 'quick_log:confirm' },
   { id: 'quick_log:cancel', match: (d) => d === 'quick_log:cancel' },
 
-  // 7. Period quick log
+  // 7. Period quick log & suspicious gap recovery
   { id: 'pstart', match: (d) => d.startsWith('pstart_') },
   { id: 'pend', match: (d) => d.startsWith('pend_') },
+  { id: 'gap_yes', match: (d) => d.startsWith('gap_yes:') },
+  { id: 'gap_pick', match: (d) => d.startsWith('gap_pick:') },
+  { id: 'gap_no', match: (d) => d.startsWith('gap_no:') },
+  { id: 'gap_unk', match: (d) => d.startsWith('gap_unk:') },
 
   // 8. History, Period Wizard & Edit/Delete routes (hist:*)
   { id: 'hist:add_wizard', match: (d) => d === 'hist:add_wizard' },

@@ -79,6 +79,7 @@ import {
   modesMenuKeyboard,
   pregnancySetupKeyboard,
   postpartumSetupKeyboard,
+  gapResolutionKeyboard,
   contraceptionTypeKeyboard,
   quickCaptureKeyboard,
   pushConsentKeyboard,
@@ -2037,6 +2038,39 @@ export function formatPostpartumSetupCard(user) {
   return {
     text,
     reply_markup: postpartumSetupKeyboard(lang),
+  };
+}
+
+export function formatGapQuestionCard(user, pendingGap) {
+  const lang = user?.lang === 'en' ? 'en' : 'fa';
+  const isFa = lang === 'fa';
+  const prevStr = formatLocalizedDate(pendingGap.prevStart, lang, true);
+  const currStr = formatLocalizedDate(pendingGap.currStart, lang, true);
+  const gapDaysStr = isFa ? toPersianDigits(pendingGap.gapDays) : String(pendingGap.gapDays);
+
+  const text = renderStructuredCard({
+    header: isFa ? `${ce('think')} <b>بررسی فاصله زمانی بین دو پریود</b>` : `${ce('think')} <b>Check Long Gap Between Periods</b>`,
+    sections: [
+      {
+        heading: isFa ? 'پرسش کوتاه' : 'QUICK CHECK',
+        lines: isFa
+          ? [
+              `<b>بین ${prevStr} تا ${currStr} پریودی داشتی؟</b>`,
+              `فاصله این دو تاریخ (${gapDaysStr} روز) حدود دو برابر طول معمول چرخه شماست.`,
+              `<i>این بازه تا پاسخ شما وارد آمار نمی‌شود تا دقت پیش‌بینی‌ها حفظ شود.</i>`,
+            ]
+          : [
+              `<b>Did you have a period between ${prevStr} and ${currStr}?</b>`,
+              `This ${gapDaysStr}-day gap is roughly twice your usual cycle length.`,
+              `<i>This interval is excluded from statistics until you confirm, keeping predictions clean.</i>`,
+            ],
+      },
+    ],
+  });
+
+  return {
+    text,
+    reply_markup: gapResolutionKeyboard(pendingGap.periodId, pendingGap.suggestedMidpoint, lang),
   };
 }
 

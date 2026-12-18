@@ -32,7 +32,8 @@ export class InputFile {
 export const api = new Proxy(
   {},
   {
-    get(_target, _prop) {
+    get(target, prop) {
+      if (prop in target) return target[prop];
       return async function () {
         return { ok: true };
       };

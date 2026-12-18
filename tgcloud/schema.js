@@ -55,6 +55,7 @@ export const periods = table('periods', {
   source:         text('source').default('manual'),
   note:           text('note'),
   updatedAt:      text('updated_at'),
+  gapStatus:      text('gap_status'),
   startDateToken: text('start_date_token'),
 }, (t) => ({
   userIdIdx: index('idx_periods_user_id').on(t.userId),

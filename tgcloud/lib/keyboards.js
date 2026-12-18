@@ -1302,6 +1302,39 @@ export function lhResultKeyboard(logDate, activeLh = null, lang = 'fa') {
   return { inline_keyboard: rows };
 }
 
+export function gapResolutionKeyboard(periodId, suggestedMidpointIso, lang = 'fa') {
+  const isFa = lang === 'fa';
+  const midLabel = formatLocalizedDate(suggestedMidpointIso, lang, false);
+  return {
+    inline_keyboard: [
+      [
+        eBtn(
+          isFa ? `بله، حدود ${midLabel}` : `Yes, around ${midLabel}`,
+          { callbackData: `gap_yes:${periodId}:${suggestedMidpointIso}`, style: 'success', icon: 'check' },
+        ),
+      ],
+      [
+        eBtn(
+          isFa ? 'بله، تاریخ دیگری وارد می‌کنم' : 'Yes, enter another approx. date',
+          { callbackData: `gap_pick:${periodId}`, style: 'primary', icon: 'write' },
+        ),
+      ],
+      [
+        eBtn(
+          isFa ? 'نه، بین این دو تاریخ پریود نداشتم' : 'No, no period in between',
+          { callbackData: `gap_no:${periodId}`, icon: 'ban' },
+        ),
+      ],
+      [
+        eBtn(
+          isFa ? 'نمی‌دانم (از آمار کنار برود)' : 'Not sure (exclude from stats)',
+          { callbackData: `gap_unk:${periodId}`, icon: 'question' },
+        ),
+      ],
+    ],
+  };
+}
+
 export function historyMenuKeyboard(page = 0, totalPeriods = 0, periods = [], lang = 'fa') {
   const isFa = lang === 'fa';
   const rows = [];

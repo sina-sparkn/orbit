@@ -144,10 +144,12 @@ function normalizePeriods(periods) {
       const d = parseISODate(item.startDate);
       if (d) {
         entry = {
+          id: item.id ?? null,
           startDate: formatISODate(d),
           date: d,
           isApproximate: Boolean(item.isApproximate),
           endDate: item.endDate || null,
+          gapStatus: item.gapStatus || null,
         };
       }
     }
@@ -160,13 +162,88 @@ function normalizePeriods(periods) {
       // Prefer exact dates and records that have an endDate when deduplicating
       byStart.set(entry.startDate, {
         ...existing,
+        id: existing.id ?? entry.id,
         endDate: existing.endDate || entry.endDate,
         isApproximate: existing.isApproximate && entry.isApproximate,
+        gapStatus: existing.gapStatus || entry.gapStatus || null,
       });
     }
   }
 
   return Array.from(byStart.values()).sort((a, b) => a.date.getTime() - b.date.getTime());
+}
+
+export function detectSuspiciousGaps(periodsInput, options = {}) {
+  const { maxValidLength = 90, userTypicalLength = null } = options;
+  const normalized = normalizePeriods(periodsInput);
+  if (normalized.length < 2) return [];
+
+  const exactCandidates = [];
+  for (let i = 1; i < normalized.length; i++) {
+    const prev = normalized[i - 1];
+    const curr = normalized[i];
+    const len = diffDays(prev.date, curr.date);
+    if (prev.isApproximate || curr.isApproximate) continue;
+    if (len < 10 || len > maxValidLength) continue;
+    exactCandidates.push({ index: i, prev, curr, len });
+  }
+
+  const suspicious = [];
+  for (const item of exactCandidates) {
+    const status = item.curr.gapStatus;
+    if (status === 'none_missed' || status === 'missed_confirmed') continue;
+
+    if (status === 'pending') {
+      const midDays = Math.round(item.len / 2);
+      suspicious.push({
+        periodId: item.curr.id ?? null,
+        prevStart: item.prev.startDate,
+        currStart: item.curr.startDate,
+        gapDays: item.len,
+        ratio: null,
+        status: 'pending',
+        suggestedMidpoint: formatISODate(addDays(item.prev.date, midDays)),
+      });
+      continue;
+    }
+    if (status === 'unknown') continue;
+
+    const others = exactCandidates
+      .filter((o) => o.index !== item.index && o.curr.gapStatus !== 'pending' && o.curr.gapStatus !== 'unknown')
+      .map((o) => o.len);
+
+    let refMedian = null;
+    if (others.length >= 2) {
+      const otherStats = getCycleLengthStats(others);
+      refMedian = otherStats.median;
+      // Only flag isolated ~2x jumps, not persistently wide alternating cycles
+      if (others.some((x) => x >= 1.45 * refMedian)) {
+        continue;
+      }
+    } else if (others.length === 1 && userTypicalLength && userTypicalLength >= 20 && userTypicalLength <= 45) {
+      refMedian = (others[0] + Number(userTypicalLength)) / 2;
+    } else if (others.length === 1 && others[0] >= 20 && others[0] <= 45) {
+      refMedian = others[0];
+    }
+
+    if (refMedian && refMedian >= 18) {
+      const ratio = item.len / refMedian;
+      if (ratio >= 1.8 && ratio <= 2.2) {
+        const midDays = Math.round(item.len / 2);
+        suspicious.push({
+          periodId: item.curr.id ?? null,
+          prevStart: item.prev.startDate,
+          currStart: item.curr.startDate,
+          gapDays: item.len,
+          ratio: Math.round(ratio * 100) / 100,
+          status: 'pending',
+          suggestedMidpoint: formatISODate(addDays(item.prev.date, midDays)),
+        });
+      }
+    }
+  }
+
+  return suspicious;
 }
 
 export function calculateCycleLengths(periods) {
@@ -402,10 +479,14 @@ export function computeCycleStats(periodsInput, options = {}) {
   const lastPeriod = normalized[normalized.length - 1];
   const lastStart = lastPeriod.date;
 
+  const suspiciousGaps = detectSuspiciousGaps(normalized, { maxValidLength, userTypicalLength });
+  const suspiciousCurrSet = new Set(suspiciousGaps.map((g) => g.currStart));
+
   const rawLengths = [];
   const validLengths = [];
   const outliers = [];
   let approximateIntervalCount = 0;
+  let excludedGapCount = 0;
 
   for (let i = 1; i < normalized.length; i++) {
     const prev = normalized[i - 1];
@@ -421,6 +502,13 @@ export function computeCycleStats(periodsInput, options = {}) {
 
     if (len > maxValidLength || len < 10) {
       outliers.push(len);
+    } else if (
+      curr.gapStatus === 'pending' ||
+      curr.gapStatus === 'unknown' ||
+      curr.gapStatus === 'missed_confirmed' ||
+      suspiciousCurrSet.has(curr.startDate)
+    ) {
+      excludedGapCount++;
     } else {
       validLengths.push(len);
     }
@@ -611,6 +699,8 @@ export function computeCycleStats(periodsInput, options = {}) {
     regularityNote,
     outliersExcluded: outliers,
     approximateIntervalCount,
+    suspiciousGaps,
+    excludedGapCount,
   };
 }
 

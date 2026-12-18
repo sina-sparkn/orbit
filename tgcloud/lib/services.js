@@ -10,7 +10,7 @@ import {
   partnerShares,
   pendingRelayCancellations,
 } from '../schema.js';
-import { parseISODate, formatISODate, diffDays, predictCycle } from './cycle.js';
+import { parseISODate, formatISODate, diffDays, predictCycle, detectSuspiciousGaps } from './cycle.js';
 import { parseStrictISODate } from './drip_cycle.js';
 import {
   hasEncryptionKey,
@@ -691,10 +691,29 @@ export async function logPeriodStart(user, startDate, options = {}) {
   }
 
   await syncUserRelayIfEnabled(user);
+  const decodedNew = await decodePeriodRow(res[0], user.id);
+
+  let pendingGap = null;
+  try {
+    const allPeriods = await getUserPeriods(user.id);
+    const detected = detectSuspiciousGaps(allPeriods, {
+      userTypicalLength: user.typicalCycleLength ?? null,
+    });
+    const matchGap = detected.find((g) => g.currStart === startDate && (!decodedNew.gapStatus));
+    if (matchGap) {
+      await db.update(periods).set({ gapStatus: 'pending' }).where(eq(periods.id, decodedNew.id)).run();
+      decodedNew.gapStatus = 'pending';
+      pendingGap = { ...matchGap, periodId: decodedNew.id };
+    }
+  } catch {
+    // Non-blocking gap detection
+  }
+
   return {
-    period: await decodePeriodRow(res[0], user.id),
+    period: decodedNew,
     promptGap,
     gapDays,
+    pendingGap,
     alreadyLogged: false,
   };
 }
@@ -850,7 +869,7 @@ export async function addHistoricalPeriod(
     }
   }
 
-  const insertFields = await encodePeriodFields(userId, {
+  const encodedInsert = await encodePeriodFields(userId, {
     userId,
     startDate,
     endDate: endDate || null,
@@ -858,11 +877,83 @@ export async function addHistoricalPeriod(
     source,
     updatedAt: new Date().toISOString(),
   });
-  const res = await db.insert(periods).values(insertFields).returning().run();
+  const res = await db.insert(periods).values(encodedInsert).returning().run();
+  const decodedNew = await decodePeriodRow(res[0], userId);
+
+  try {
+    const allPeriods = await getUserPeriods(userId);
+    const detected = detectSuspiciousGaps(allPeriods);
+    for (const g of detected) {
+      if (g.periodId && (g.currStart === startDate || g.prevStart === startDate)) {
+        const targetPeriod = allPeriods.find((p) => p.id === g.periodId);
+        if (targetPeriod && !targetPeriod.gapStatus) {
+          await db.update(periods).set({ gapStatus: 'pending' }).where(eq(periods.id, targetPeriod.id)).run();
+        }
+      }
+    }
+  } catch {
+    // Non-blocking
+  }
 
   await syncUserApproxFlag(userId);
   await syncUserRelayIfEnabled(userId);
-  return await decodePeriodRow(res[0], userId);
+  return decodedNew;
+}
+
+export async function resolvePeriodGap(user, periodId, resolution, approxDate = null) {
+  const target = await getPeriodById(user.id, Number(periodId));
+  if (!target) {
+    throw new DomainError(ERROR_CODES.RECORD_NOT_FOUND, 'Period record not found.');
+  }
+
+  if (resolution === 'none_missed' || resolution === 'no') {
+    await db.update(periods).set({ gapStatus: 'none_missed' }).where(eq(periods.id, target.id)).run();
+    await syncUserRelayIfEnabled(user);
+    return { status: 'none_missed', period: { ...target, gapStatus: 'none_missed' } };
+  }
+
+  if (resolution === 'unknown') {
+    await db.update(periods).set({ gapStatus: 'unknown' }).where(eq(periods.id, target.id)).run();
+    await syncUserRelayIfEnabled(user);
+    return { status: 'unknown', period: { ...target, gapStatus: 'unknown' } };
+  }
+
+  if (resolution === 'missed_confirmed' || resolution === 'yes_approx') {
+    const allPeriods = await getUserPeriods(user.id);
+    const idx = allPeriods.findIndex((p) => p.id === target.id);
+    const prev = idx > 0 ? allPeriods[idx - 1] : null;
+    if (!approxDate) {
+      if (!prev) throw new DomainError(ERROR_CODES.INVALID_INPUT, 'Cannot determine approximate midpoint.');
+      const midDays = Math.round(diffDays(parseISODate(prev.startDate), parseISODate(target.startDate)) / 2);
+      approxDate = formatISODate(new Date(parseISODate(prev.startDate).getTime() + midDays * 86400000));
+    }
+    assertValidISODate(approxDate, 'Approximate missed period date');
+    if (prev && (approxDate <= prev.startDate || approxDate >= target.startDate)) {
+      throw new DomainError(
+        ERROR_CODES.INVALID_INPUT,
+        'Approximate missed period date must fall strictly between the two recorded periods.',
+      );
+    }
+
+    const added = await addHistoricalPeriod(
+      user.id,
+      approxDate,
+      null,
+      true,
+      'gap_recovery',
+      getUserToday(user),
+    );
+    await db.update(periods).set({ gapStatus: 'missed_confirmed' }).where(eq(periods.id, target.id)).run();
+    await syncUserApproxFlag(user.id);
+    await syncUserRelayIfEnabled(user);
+    return {
+      status: 'missed_confirmed',
+      period: { ...target, gapStatus: 'missed_confirmed' },
+      recoveredPeriod: added,
+    };
+  }
+
+  throw new DomainError(ERROR_CODES.INVALID_INPUT, 'Unsupported gap resolution option.');
 }
 
 export async function isUpdateProcessed(updateId) {
@@ -1041,6 +1132,7 @@ export async function exportUserData(user, options = {}) {
       endDate: p.endDate || null,
       isApproximate: Boolean(p.isApproximate),
       source: p.source || 'manual',
+      gapStatus: p.gapStatus || null,
       note: p.note || null,
       updatedAt: p.updatedAt || null,
     })),

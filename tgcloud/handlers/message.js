@@ -12,7 +12,9 @@ import {
   normalizeBbtToCelsius,
   getUserToday,
   getUserPeriods,
+  getUserDailyLogs,
   getDailyLog,
+  resolvePeriodGap,
   redeemPartnerShareCode,
   isUpdateProcessed,
   recordProcessedUpdate,
@@ -216,6 +218,41 @@ export default async function (message, ctx) {
           reply_markup: cancelPromptKeyboard('prompt:cancel', lang),
         });
       }
+      return;
+    }
+
+    if (fsm.state === 'awaiting_gap_date') {
+      const normalized = normalizeDigits(text);
+      const parsedDate = /^\d{4}-\d{2}-\d{2}$/.test(normalized) ? parseISODate(normalized) : null;
+      if (parsedDate && fsm.data?.periodId) {
+        try {
+          const iso = formatISODate(parsedDate);
+          await resolvePeriodGap(user, fsm.data.periodId, 'missed_confirmed', iso);
+          await clearFsm(user);
+          const [periodsList, dailyLogs] = await Promise.all([
+            getUserPeriods(user.id),
+            getUserDailyLogs(user.id),
+          ]);
+          const todayStr = getUserToday(user);
+          const todayLog = await getDailyLog(user.id, todayStr);
+          const disp = formatLocalizedDate(iso, lang, true);
+          const prefix = lang === 'fa'
+            ? `✅ پریود از قلم‌افتاده به‌صورت تقریبی (${disp}) ثبت شد.`
+            : `✅ Missed period logged as approximate (${disp}).`;
+          await sendHome(chatId, user, periodsList, todayLog, todayStr, { prefix, dailyLogs });
+          return;
+        } catch {
+          // Fall through to retry prompt
+        }
+      }
+      await safeSendMessage({
+        chat_id: chatId,
+        text: lang === 'fa'
+          ? '⚠️ تاریخ نامعتبر است یا بین دو پریود قرار ندارد. لطفاً فرمت <code>YYYY-MM-DD</code> ارسال کنید.'
+          : '⚠️ Invalid date or outside the gap between those two periods. Please send <code>YYYY-MM-DD</code>.',
+        parse_mode: 'HTML',
+        reply_markup: cancelPromptKeyboard('prompt:cancel', lang),
+      });
       return;
     }
 

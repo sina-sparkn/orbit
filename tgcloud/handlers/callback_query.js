@@ -10,6 +10,7 @@ import {
   updateTimezone,
   logPeriodStart,
   logPeriodEnd,
+  resolvePeriodGap,
   deletePeriod,
   getPeriodById,
   updatePeriod,
@@ -88,6 +89,7 @@ import {
   formatContraceptionSelectCard,
   formatPregnancySetupCard,
   formatPostpartumSetupCard,
+  formatGapQuestionCard,
   formatPushConsentCard,
   formatPartnerShareManageCard,
   formatPartnerViewerCard,
@@ -1916,7 +1918,7 @@ export default async function (callbackQuery, ctx) {
       }
 
       try {
-        const { period, promptGap, gapDays, alreadyLogged } = await logPeriodStart(user, dateISO);
+        const { period, promptGap, gapDays, pendingGap, alreadyLogged } = await logPeriodStart(user, dateISO);
         await answerCb(
           callbackQuery.id,
           alreadyLogged
@@ -1937,11 +1939,24 @@ export default async function (callbackQuery, ctx) {
             ? `\n\nℹ️ <i>توجه: فاصله کوتاه ${toPersianDigits(gapDays)} روز از پریود قبلی. فاصله‌های کمتر از ۳ روز معمولاً یک چرخه پیوسته محسوب می‌شوند.</i>`
             : `\n\nℹ️ <i>Notice: short gap of ${gapDays} day(s) since previous period. Gaps under 3 days are typically treated as one continuous cycle.</i>`;
         }
-        const periodsList = await getUserPeriods(user.id);
+        if (pendingGap && !alreadyLogged) {
+          const gapCard = formatGapQuestionCard(user, pendingGap);
+          await safeEditOrSend(
+            chatId,
+            messageId,
+            `${replyText}\n➖➖➖➖➖➖➖➖➖➖\n${gapCard.text}`,
+            gapCard.reply_markup,
+          );
+          return;
+        }
+        const [periodsList, dailyLogs] = await Promise.all([
+          getUserPeriods(user.id),
+          getUserDailyLogs(user.id),
+        ]);
         const todayStr = getUserToday(user);
         const todayLog = await getDailyLog(user.id, todayStr);
         await safeDelete(chatId, messageId);
-        await sendHome(chatId, user, periodsList, todayLog, todayStr, { prefix: replyText });
+        await sendHome(chatId, user, periodsList, todayLog, todayStr, { prefix: replyText, dailyLogs });
       } catch (err) {
         const errMsg = getLocalizedDomainError(err, lang, 'Could not log period start.', 'امکان ثبت تاریخ شروع وجود نداشت.');
         await answerCb(callbackQuery.id, errMsg, true);
@@ -1951,6 +1966,60 @@ export default async function (callbackQuery, ctx) {
           `⚠️ ${escapeHtml(errMsg)}`,
           { inline_keyboard: [homeBackRow(lang)] },
         );
+      }
+      return;
+    }
+
+    if (data.startsWith('gap_yes:') || data.startsWith('gap_no:') || data.startsWith('gap_unk:') || data.startsWith('gap_pick:')) {
+      const parts = data.split(':');
+      const action = parts[0];
+      const periodId = Number(parts[1]);
+      if (action === 'gap_pick') {
+        await answerCb(callbackQuery.id);
+        await setFsm(user, 'awaiting_gap_date', { periodId });
+        await safeEditOrSend(
+          chatId,
+          messageId,
+          isFa
+            ? '📅 تاریخ تقریبی شروع پریود میانی را به فرمت <code>YYYY-MM-DD</code> ارسال کنید (مثلاً <code>2026-10-15</code>):'
+            : '📅 Send the approximate start date of the missed period in <code>YYYY-MM-DD</code> format (e.g. <code>2026-10-15</code>):',
+          cancelPromptKeyboard('prompt:cancel', lang),
+        );
+        return;
+      }
+
+      try {
+        let prefix;
+        if (action === 'gap_yes') {
+          const approxIso = parts[2];
+          await resolvePeriodGap(user, periodId, 'missed_confirmed', approxIso);
+          const disp = formatLocalizedDate(approxIso, lang, true);
+          prefix = isFa
+            ? `✅ پریود از قلم‌افتاده به‌صورت تقریبی (${disp}) ثبت شد و آمار به‌روزرسانی گردید.`
+            : `✅ Missed period logged as approximate (${disp}) and statistics updated.`;
+        } else if (action === 'gap_no') {
+          await resolvePeriodGap(user, periodId, 'none_missed');
+          prefix = isFa
+            ? `✅ ثبت شد: این فاصله طولانی وارد آمار چرخه می‌شود.`
+            : `✅ Noted: this longer cycle is now included in your statistics.`;
+        } else {
+          await resolvePeriodGap(user, periodId, 'unknown');
+          prefix = isFa
+            ? `✅ ثبت شد: این فاصله نامشخص از محاسبه آمار کنار گذاشته می‌شود.`
+            : `✅ Noted: this uncertain interval stays excluded from your statistics.`;
+        }
+        await answerCb(callbackQuery.id, isFa ? 'ثبت شد ✅' : 'Saved ✅');
+        const [periodsList, dailyLogs] = await Promise.all([
+          getUserPeriods(user.id),
+          getUserDailyLogs(user.id),
+        ]);
+        const todayStr = getUserToday(user);
+        const todayLog = await getDailyLog(user.id, todayStr);
+        await safeDelete(chatId, messageId);
+        await sendHome(chatId, user, periodsList, todayLog, todayStr, { prefix, dailyLogs });
+      } catch (err) {
+        const errMsg = getLocalizedDomainError(err, lang, 'Could not save response.', 'امکان ذخیره پاسخ وجود نداشت.');
+        await answerCb(callbackQuery.id, errMsg, true);
       }
       return;
     }
