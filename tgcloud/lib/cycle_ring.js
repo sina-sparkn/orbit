@@ -1,7 +1,7 @@
 // tgcloud/lib/cycle_ring.js — Pure view-model builder for the cycle ring image & status screen.
 // Reuses predictCycle, getCyclePhase, getCycleDay from ./cycle.js without re-implementing prediction math.
 
-import { parseISODate, diffDays, predictCycle, getCycleDay, getCyclePhase } from './cycle.js';
+import { parseISODate, diffDays, predictCycle, getCycleDay, getCyclePhase, getPredictionSuppression, isPredictionSuppressed } from './cycle.js';
 import { formatFertilityLevelLabel, toPersianDigits } from './i18n.js';
 
 const PHASE_KEY_MAP = {
@@ -107,23 +107,59 @@ export function buildRingModel(user, periodsList, todayStr, options = {}) {
   );
   const phaseKey = PHASE_KEY_MAP[phase.name] || (isLate ? 'late' : 'follicular');
 
+  const suppression = getPredictionSuppression(user);
+  const suppressedAll = isPredictionSuppressed(user);
+  if (suppression.paused) {
+    return {
+      cycleDay,
+      rawCycleDay,
+      cycleLen,
+      periodLen,
+      fertile: null,
+      ovulationDay: null,
+      pms: null,
+      isPmsWindow: false,
+      nextPeriodInDays: 0,
+      isLate: false,
+      daysLate: 0,
+      phaseKey: 'tracking',
+      phase: { name: 'Tracking', description: 'Predictions are paused.' },
+      fertilityLevel: 'uncertain',
+      fertilityAssessment: {
+        level: 'uncertain',
+        reasonKey: 'paused',
+        explanationEn: 'Cycle predictions are paused; fertility is marked uncertain.',
+        explanationFa: 'پیش‌بینی‌های چرخه متوقف هستن؛ سطح باروری نامطمئن در نظر گرفته می‌شه.',
+        suppressed: true,
+        isCalibrated: false,
+      },
+      isSuppressed: true,
+      suppression,
+      intervalCalibration: formatIntervalCalibration(null, options.lang === 'en' ? 'en' : 'fa'),
+      errorHistory: formatPredErrorHistory(user?.predErrorDiffs, options.lang === 'en' ? 'en' : 'fa'),
+      prediction: pred,
+    };
+  }
+
   return {
     cycleDay,
     rawCycleDay,
     cycleLen,
     periodLen,
-    fertile,
-    ovulationDay,
-    pms,
-    isPmsWindow: Boolean(pms && !isLate && rawCycleDay >= pms.startDay && rawCycleDay <= pms.endDay),
+    fertile: suppressedAll ? null : fertile,
+    ovulationDay: suppressedAll ? null : ovulationDay,
+    pms: suppressedAll ? null : pms,
+    isPmsWindow: suppressedAll ? false : Boolean(pms && !isLate && rawCycleDay >= pms.startDay && rawCycleDay <= pms.endDay),
     nextPeriodInDays,
     isLate,
     daysLate: pred.daysLate || 0,
-    phaseKey,
+    phaseKey: suppressedAll ? 'tracking' : phaseKey,
     phase,
-    fertilityLevel: pred.fertilityLevel,
+    fertilityLevel: suppressedAll ? 'uncertain' : pred.fertilityLevel,
     fertilityAssessment: pred.fertilityAssessment,
-    intervalCalibration: formatIntervalCalibration(pred, options.lang === 'en' ? 'en' : 'fa'),
+    isSuppressed: suppressedAll,
+    suppression,
+    intervalCalibration: formatIntervalCalibration(suppressedAll ? null : pred, options.lang === 'en' ? 'en' : 'fa'),
     errorHistory: formatPredErrorHistory(user?.predErrorDiffs, options.lang === 'en' ? 'en' : 'fa'),
     prediction: pred,
   };

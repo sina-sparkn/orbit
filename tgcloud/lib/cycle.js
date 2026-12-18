@@ -49,6 +49,50 @@ export function isHormonalContraceptionActive({ mode, contraceptionType, hormona
   return mode === 'contraception';
 }
 
+/**
+ * Central pure suppression helper shared by ring, UI cards, insights, and reminders.
+ * Returns detailed suppression state flags plus combined boolean `suppressed`.
+ */
+export function getPredictionSuppression(user = {}, options = {}) {
+  const { includePcos = false } = options;
+  const paused = Boolean(user?.predictionsPaused);
+  const pregnant = Boolean(user?.isPregnant || user?.mode === 'pregnancy');
+  const postpartum = Boolean(user?.postpartum || user?.isPostpartum || user?.mode === 'postpartum');
+  const breastfeeding = Boolean(user?.breastfeeding || user?.isBreastfeeding);
+  const hormonalContraception = isHormonalContraceptionActive({
+    mode: user?.mode,
+    contraceptionType: user?.contraceptionType,
+    hormonalContraception: user?.hormonalContraception,
+  });
+  const pcos = Boolean(user?.pcosDiagnosed || user?.pcos);
+
+  const reasons = [];
+  if (paused) reasons.push('paused');
+  if (pregnant) reasons.push('pregnant');
+  if (postpartum) reasons.push('postpartum');
+  if (breastfeeding) reasons.push('breastfeeding');
+  if (hormonalContraception) reasons.push('hormonal_contraception');
+  if (includePcos && pcos) reasons.push('pcos');
+
+  return {
+    suppressed: reasons.length > 0,
+    paused,
+    pregnant,
+    postpartum,
+    breastfeeding,
+    hormonalContraception,
+    pcos,
+    reasons,
+  };
+}
+
+/**
+ * Returns true if cycle/ovulation predictions should be suppressed for this user profile.
+ */
+export function isPredictionSuppressed(user = {}, options = {}) {
+  return getPredictionSuppression(user, options).suppressed;
+}
+
 export function parseISODate(str) {
   if (!str) return null;
   if (str instanceof Date) {

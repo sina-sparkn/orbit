@@ -4,6 +4,7 @@ import {
   parseISODate,
   diffDays,
   computeCycleStats,
+  getPredictionSuppression,
 } from './cycle.js';
 import { toPersianDigits } from './strings.js';
 import { formatSymptomLabel, formatPmsLabel } from './i18n.js';
@@ -223,12 +224,9 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
     }
   }
 
+  const sup = getPredictionSuppression(user);
   const suppressAmenorrhea =
-    Boolean(user?.isPregnant) ||
-    Boolean(user?.isBreastfeeding) ||
-    user?.mode === 'pregnancy' ||
-    user?.mode === 'postpartum' ||
-    user?.mode === 'contraception';
+    sup.pregnant || sup.breastfeeding || sup.postpartum || sup.hormonalContraception;
   if (!suppressAmenorrhea && allPeriods.length >= 1) {
     const latestStart = allPeriods[allPeriods.length - 1].startDate;
     const todayD = todayStr ? parseISODate(todayStr) : null;

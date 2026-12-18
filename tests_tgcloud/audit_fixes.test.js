@@ -5,9 +5,14 @@ import {
   predictCycle,
   assessDailyFertility,
   evaluateSymptoThermalForUser,
+  isPredictionSuppressed,
+  getPredictionSuppression,
   addDays,
   formatISODate,
 } from '../tgcloud/lib/cycle.js';
+import { buildRingModel } from '../tgcloud/lib/cycle_ring.js';
+import { formatHomeCard, formatStatusCard, formatStatusPhotoCaption } from '../tgcloud/lib/ui.js';
+import { generateCycleInsights } from '../tgcloud/lib/insights.js';
 import { COPY } from '../tgcloud/lib/strings.js';
 
 function makeRegularPeriods(count, startIso = '2026-01-01', len = 28) {
@@ -198,4 +203,43 @@ test('B4 — Persian welcomeBanner keeps English privacy parity, informal regist
   assert(en.includes('not end-to-end encrypted') && fa.includes('رمزنگاری سرتاسری نیستن'));
   assert(en.includes('export or erase') && fa.includes('خروجی بگیری یا پاک کنی'));
   assert(en.includes('GPS') && fa.includes('GPS'));
+});
+
+test('Item 4 (C4 + C2-a) — central isPredictionSuppressed across every renderer and insights', () => {
+  const periods = makeRegularPeriods(7, '2026-01-01', 28);
+  const states = [
+    ['paused', { predictionsPaused: true }],
+    ['pregnant', { isPregnant: true, mode: 'pregnancy' }],
+    ['postpartum', { mode: 'postpartum' }],
+    ['breastfeeding', { isBreastfeeding: true }],
+    ['hormonal_mode', { mode: 'contraception', contraceptionType: 'combined_pill' }],
+    ['hormonal_tracking_pill', { mode: 'tracking', contraceptionType: 'combined_pill' }],
+  ];
+  for (const [name, patch] of states) {
+    const u = { id: 1, tgId: 1, lang: 'en', consentAt: '2026-01-01', tz: 'UTC', ...patch };
+    assert.equal(isPredictionSuppressed(u), true, name);
+    assert(getPredictionSuppression(u).reasons.length >= 1, name);
+
+    const ring = buildRingModel(u, periods, '2026-06-22', { lang: 'en' });
+    assert.equal(ring.fertilityLevel, 'uncertain', `ring fertilityLevel for ${name}`);
+    assert.equal(ring.fertile, null, `ring fertile for ${name}`);
+    assert.equal(ring.ovulationDay, null, `ring ovulationDay for ${name}`);
+    assert.equal(ring.intervalCalibration.isCalibrated, false, `ring cal for ${name}`);
+
+    const home = formatHomeCard(u, periods, null, '2026-06-22').text;
+    const status = formatStatusCard(u, periods, '2026-06-22');
+    const cap = formatStatusPhotoCaption(u, periods, '2026-06-22').caption;
+    assert(!/80%|۸۰٪/.test(home + status + cap), `no % for ${name}`);
+
+    // C2-a: >90d amenorrhea warning suppressed in pregnancy/postpartum/lactation/hormonal (incl. tracking+pill)
+    if (name !== 'paused') {
+      const oldP = [{ id: 1, startDate: '2025-01-01', endDate: '2025-01-05' }];
+      const ins = generateCycleInsights(oldP, [], u, '2025-06-01');
+      assert(!ins.insights.some((i) => i.id === 'warning_over_90d_gap'), `90d warning suppressed for ${name}`);
+    }
+  }
+  // PCOS is NOT suppressed for cycle tracking by default, but IS included when includePcos: true
+  const pcosU = { id: 1, tgId: 1, lang: 'en', consentAt: '2026-01-01', tz: 'UTC', pcosDiagnosed: true };
+  assert.equal(isPredictionSuppressed(pcosU), false);
+  assert.equal(isPredictionSuppressed(pcosU, { includePcos: true }), true);
 });

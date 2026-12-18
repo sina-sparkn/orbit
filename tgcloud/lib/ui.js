@@ -12,6 +12,8 @@ import {
   computeCycleStats,
   getCycleDay,
   getCyclePhase,
+  getPredictionSuppression,
+  isPredictionSuppressed,
   generateSparkline,
 } from './cycle.js';
 import { generateCycleInsights } from './insights.js';
@@ -1171,9 +1173,10 @@ export function formatStatusView(user, periodsList = [], todayStr = null, dailyL
 }
 
 export function canRenderCycleRing(user, periodsList = []) {
-  const mode = user?.mode || (user?.isPregnant ? 'pregnancy' : 'tracking');
-  if (mode === 'pregnancy' || mode === 'postpartum' || mode === 'contraception') return false;
-  if (user?.predictionsPaused) return false;
+  if (isPredictionSuppressed(user)) {
+    const sup = getPredictionSuppression(user);
+    if (sup.paused || sup.pregnant || sup.postpartum || sup.hormonalContraception) return false;
+  }
   return Array.isArray(periodsList) && periodsList.length > 0;
 }
 
@@ -1187,6 +1190,10 @@ export function formatStatusPhotoCaption(
   const lang = user?.lang === 'en' ? 'en' : 'fa';
   const isFa = lang === 'fa';
   const effectiveTodayStr = todayStr || getUserToday(user);
+  if (isPredictionSuppressed(user) && getPredictionSuppression(user).paused) {
+    const view = formatStatusView(user, periodsList, effectiveTodayStr);
+    return { caption: view.text, reply_markup: view.reply_markup, model: null };
+  }
   const model = precomputedModel || buildRingModel(user, periodsList, effectiveTodayStr);
   const activePeriod = getActivePeriodFromList(periodsList, effectiveTodayStr);
 

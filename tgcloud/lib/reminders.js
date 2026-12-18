@@ -7,7 +7,8 @@ import {
   formatDisplayDate,
   formatDateRange,
   addDays,
-  isHormonalContraceptionActive,
+  getPredictionSuppression,
+  isPredictionSuppressed,
 } from './cycle.js';
 import { formatLocalizedDate, formatLocalizedDateRange, toPersianDigits } from './i18n.js';
 
@@ -64,10 +65,12 @@ export function getCatchUpBanners(user, prediction, todayInput = new Date()) {
     }
   }
 
+  const sup = getPredictionSuppression(user);
   const fertileSuppressed =
-    isHormonalContraceptionActive({ mode: user?.mode, contraceptionType: user?.contraceptionType }) ||
-    user?.mode === 'postpartum' ||
-    Boolean(user?.isBreastfeeding) ||
+    sup.pregnant ||
+    sup.postpartum ||
+    sup.breastfeeding ||
+    sup.hormonalContraception ||
     Boolean(prediction.safetyFlags?.suppressOvulation);
 
   // 3. Fertile Window Banner (Opt-in only via user.fertileMsgsOn)
@@ -275,14 +278,15 @@ export function buildSchedule(user, prediction, now = new Date(), options = {}) 
   }
 
   // 2. Cycle-related predictions
-  const isPregnantMode = user.isPregnant || user.mode === 'pregnancy';
+  const sup = getPredictionSuppression(user);
+  const isPregnantMode = sup.pregnant;
   const isFertileSuppressed =
-    isPregnantMode ||
-    user.mode === 'postpartum' ||
-    Boolean(user.isBreastfeeding) ||
-    isHormonalContraceptionActive({ mode: user.mode, contraceptionType: user.contraceptionType }) ||
+    sup.pregnant ||
+    sup.postpartum ||
+    sup.breastfeeding ||
+    sup.hormonalContraception ||
     Boolean(prediction?.safetyFlags?.suppressOvulation);
-  if (!isPregnantMode && !user.predictionsPaused && user.remindersOn && prediction) {
+  if (!isPredictionSuppressed(user) && user.remindersOn && prediction) {
     // A. Period Soon
     if (prediction.nextPeriodRange?.start) {
       const daysBefore = typeof user.remindDaysBefore === 'number' ? user.remindDaysBefore : 2;
