@@ -1190,13 +1190,38 @@ export function predictCycle(periodsInput, options = {}) {
   const lastStart = stats.lastStart;
   const hasApproximate = isApproximate || normalized.some((p) => p.isApproximate);
 
+  const isUsingDefaultCalibratedParams =
+    Math.abs(halfLifeCycles - DEFAULT_HALF_LIFE_CYCLES) < 0.01 &&
+    Math.abs(quantileLow - DEFAULT_QUANTILE_LOW) < 0.001 &&
+    Math.abs(quantileHigh - DEFAULT_QUANTILE_HIGH) < 0.001 &&
+    intervalPadding === 0 &&
+    ovulationPadding === 0;
+
+  const isSyntheticCalibrated =
+    isUsingDefaultCalibratedParams &&
+    n >= 2 &&
+    !hasApproximate &&
+    !stats.patternShiftDetected &&
+    !suppressOvulationAndFertility &&
+    !isBreastfeedingActive &&
+    !isPcosActive &&
+    stats.isRegular;
+
   const assessed = buildConfidenceAssessment(stats, hasApproximate);
   let confidence = assessed.confidence;
   const confidenceFactors = {
     ...assessed.confidenceFactors,
-    isCalibratedProbability: false,
+    isCalibratedProbability: isSyntheticCalibrated,
+    nominalCoverage: isSyntheticCalibrated ? Math.round((quantileHigh - quantileLow) * 100) : null,
+    calibrationBasis: isSyntheticCalibrated ? 'synthetic_backtest' : 'heuristic',
     isLowConfidenceFlag: Boolean(isBreastfeedingActive || isPcosActive),
   };
+  if (isSyntheticCalibrated) {
+    confidenceFactors.summaryEn =
+      `~80% interval from ${n} cycles (synthetic-backtest calibrated; not clinical data or contraception).`;
+    confidenceFactors.summaryFa =
+      `بازه ~۸۰٪ بر اساس ${n} چرخه (کالیبره‌شده روی شبیه‌سازی مصنوعی؛ جایگزین ارزیابی بالینی یا پیشگیری نیست).`;
+  }
 
   const typicalDays = Math.max(15, Math.round(stats.typicalLength));
   let nextPeriodPoint = addDays(lastStart, typicalDays);
@@ -1262,7 +1287,7 @@ export function predictCycle(periodsInput, options = {}) {
       qHigh: quantileHigh,
       minHalfWidth: 2,
       empiricalThreshold: EMPIRICAL_QUANTILE_MIN_N,
-      padding: ovulationPadding,
+      padding: ovulationPadding + (!stats.isRegular || mode === 'perimenopause' ? 1 : 0),
       forceParametric: stats.patternShiftDetected,
     });
 
