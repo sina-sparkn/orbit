@@ -1749,11 +1749,14 @@ export function formatStatsCard(user, periodsList = [], dailyLogsList = [], toda
     },
   ];
 
-  // Evidence-based Personal Insights
+  // Evidence-based Personal Insights (surface clinical warnings first so they aren't truncated)
   const { insights } = generateCycleInsights(periodsList, dailyLogsList, user, effectiveTodayStr);
-  if (insights.length > 0) {
+  const prioritizedInsights = [...insights].sort((a, b) =>
+    (a.category === 'clinical_warning' ? 0 : 1) - (b.category === 'clinical_warning' ? 0 : 1),
+  );
+  if (prioritizedInsights.length > 0) {
     const insightLines = [];
-    for (const item of insights.slice(0, 3)) {
+    for (const item of prioritizedInsights.slice(0, 4)) {
       const title = isFa ? item.titleFa : item.titleEn;
       const body = isFa ? item.bodyFa : item.bodyEn;
       insightLines.push(`• <b>${escapeHtml(title)}</b>`);

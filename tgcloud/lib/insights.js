@@ -154,6 +154,7 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
   }
 
   // 3. Observed bleeding duration pattern (requires >= 3 completed periods with endDate)
+  const allPeriods = sortedPeriods;
   const completedBleeds = sortedPeriods
     .filter((p) => p.endDate && p.endDate >= p.startDate)
     .slice(-6)
@@ -169,14 +170,82 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
       category: 'bleeding',
       titleEn: `Observed bleeding length: ~${Math.round(avgB)} days`,
       titleFa: `مدت خونریزی ثبت‌شده: حدود ${toPersianDigits(Math.round(avgB))} روز`,
-      bodyEn: avgB > 8
-        ? `Across ${completedBleeds.length} recorded periods, bleeding lasted ${minB}–${maxB} days (avg ${avgB}d). Periods regularly lasting over 8 days can be worth mentioning to a clinician.`
+      bodyEn: avgB > 7
+        ? `Across ${completedBleeds.length} recorded periods, bleeding lasted ${minB}–${maxB} days (avg ${avgB}d). For bleeding lasting more than 7 days, consider consulting a healthcare professional.`
         : `Across ${completedBleeds.length} recorded periods, bleeding lasted ${minB}–${maxB} days (avg ${avgB}d).`,
-      bodyFa: avgB > 8
-        ? `بر اساس ${toPersianDigits(completedBleeds.length)} دوره ثبت‌شده، خونریزی بین ${toPersianDigits(minB)} تا ${toPersianDigits(maxB)} روز بوده است (میانگین ${toPersianDigits(avgB)} روز). اگر خونریزی مرتب بیش از ۸ روز طول می‌کشد، مشورت با پزشک مفید است.`
+      bodyFa: avgB > 7
+        ? `بر اساس ${toPersianDigits(completedBleeds.length)} دوره ثبت‌شده، خونریزی بین ${toPersianDigits(minB)} تا ${toPersianDigits(maxB)} روز بوده است (میانگین ${toPersianDigits(avgB)} روز). در خونریزی بیش از ۷ روز، بهتر است با پزشک مشورت کنی.`
         : `بر اساس ${toPersianDigits(completedBleeds.length)} دوره ثبت‌شده، خونریزی بین ${toPersianDigits(minB)} تا ${toPersianDigits(maxB)} روز بوده است (میانگین ${toPersianDigits(avgB)} روز).`,
       evidenceCount: completedBleeds.length,
     });
+  }
+
+  // Non-diagnostic clinical consult nudges (never diagnose; purely advise speaking with a clinician)
+  const prolongedBleeds = completedBleeds.filter((d) => d > 7);
+  if (prolongedBleeds.length >= 1) {
+    const maxBleed = Math.max(...prolongedBleeds);
+    insights.push({
+      id: 'warning_prolonged_bleeding',
+      category: 'clinical_warning',
+      titleEn: `Bleeding over 7 days logged (${maxBleed}d)`,
+      titleFa: `خونریزی بیش از ۷ روز ثبت شده (${toPersianDigits(maxBleed)} روز)`,
+      bodyEn: `${prolongedBleeds.length} logged period${prolongedBleeds.length === 1 ? '' : 's'} lasted more than 7 days (up to ${maxBleed}d). It may be best to consult a healthcare professional.`,
+      bodyFa: `${toPersianDigits(prolongedBleeds.length)} دوره ثبت‌شده بیش از ۷ روز طول کشیده است (تا ${toPersianDigits(maxBleed)} روز). در این شرایط بهتر است با پزشک مشورت کنی.`,
+      evidenceCount: prolongedBleeds.length,
+    });
+  }
+
+  if (stats && Array.isArray(stats.cycleLengths)) {
+    const shortCycles = stats.cycleLengths.filter((l) => l < 21);
+    if (shortCycles.length >= 2) {
+      insights.push({
+        id: 'warning_short_cycles',
+        category: 'clinical_warning',
+        titleEn: `Repeated cycles under 21 days (${shortCycles.length} logged)`,
+        titleFa: `چرخه‌های مکرر زیر ۲۱ روز (${toPersianDigits(shortCycles.length)} مورد)`,
+        bodyEn: `${shortCycles.length} recorded cycles were shorter than 21 days (${Math.min(...shortCycles)}–${Math.max(...shortCycles)}d). It may be best to consult a healthcare professional.`,
+        bodyFa: `${toPersianDigits(shortCycles.length)} چرخه ثبت‌شده کوتاه‌تر از ۲۱ روز بوده است (${toPersianDigits(Math.min(...shortCycles))} تا ${toPersianDigits(Math.max(...shortCycles))} روز). بهتر است با پزشک مشورت کنی.`,
+        evidenceCount: shortCycles.length,
+      });
+    }
+
+    const longCycles = stats.cycleLengths.filter((l) => l > 35);
+    if (longCycles.length >= 2) {
+      insights.push({
+        id: 'warning_long_cycles',
+        category: 'clinical_warning',
+        titleEn: `Repeated cycles over 35 days (${longCycles.length} logged)`,
+        titleFa: `چرخه‌های مکرر بالای ۳۵ روز (${toPersianDigits(longCycles.length)} مورد)`,
+        bodyEn: `${longCycles.length} recorded cycles lasted over 35 days (${Math.min(...longCycles)}–${Math.max(...longCycles)}d). It may be best to consult a healthcare professional.`,
+        bodyFa: `${toPersianDigits(longCycles.length)} چرخه ثبت‌شده بلندتر از ۳۵ روز بوده است (${toPersianDigits(Math.min(...longCycles))} تا ${toPersianDigits(Math.max(...longCycles))} روز). بهتر است با پزشک مشورت کنی.`,
+        evidenceCount: longCycles.length,
+      });
+    }
+  }
+
+  const suppressAmenorrhea =
+    Boolean(user?.isPregnant) ||
+    Boolean(user?.isBreastfeeding) ||
+    user?.mode === 'pregnancy' ||
+    user?.mode === 'postpartum' ||
+    user?.mode === 'contraception';
+  if (!suppressAmenorrhea && allPeriods.length >= 1) {
+    const latestStart = allPeriods[allPeriods.length - 1].startDate;
+    const todayD = todayStr ? parseISODate(todayStr) : null;
+    const daysSinceLast = todayD ? diffDays(parseISODate(latestStart), todayD) : 0;
+    const longOutlier = (stats?.outliersExcluded || []).find((len) => len > 90) || 0;
+    if (daysSinceLast > 90 || longOutlier > 90) {
+      const observedGap = Math.max(daysSinceLast, longOutlier);
+      insights.push({
+        id: 'warning_over_90d_gap',
+        category: 'clinical_warning',
+        titleEn: `Over 90 days without a logged period (${observedGap}d)`,
+        titleFa: `بیش از ۹۰ روز بدون پریود ثبت‌شده (${toPersianDigits(observedGap)} روز)`,
+        bodyEn: `An interval of ${observedGap} days without a period was observed in your logs. If you haven't missed a log entry, consider consulting a healthcare professional.`,
+        bodyFa: `فاصله ${toPersianDigits(observedGap)} روزه بدون پریود در گزارش‌های شما دیده شده است. اگر تاریخ دوره‌ای جا نمانده، بهتر است با پزشک مشورت کنی.`,
+        evidenceCount: 1,
+      });
+    }
   }
 
   // 4. Cross-cycle recurring symptoms / PMS / pain (requires >= 2 DISTINCT cycles, never 1 cycle!)
@@ -253,6 +322,35 @@ export function generateCycleInsights(periodsList = [], dailyLogsList = [], user
         bodyFa: `این مورد ${toPersianDigits(topPattern.count)} بار در ${toPersianDigits(cycleCount)} چرخه مجزا در ${bucketMeta.fa} ثبت شده است (${bucketMeta.noteFa}).`,
         evidenceCount: cycleCount,
       });
+    }
+  }
+
+  // 4.5 Frequent spotting pattern (outside immediate bleeding start or repeated across >=3 days / >=2 cycles)
+  if (logs.length >= 3) {
+    const spottingLogs = logs.filter((l) => l.flow === 'spotting');
+    if (spottingLogs.length >= 3) {
+      const spottingDates = new Set(spottingLogs.map((l) => l.logDate));
+      const nonBleedStartSpotting = spottingLogs.filter((l) => {
+        if (sortedPeriods.length === 0) return true;
+        return !sortedPeriods.some((p) => {
+          const d = parseISODate(l.logDate);
+          const s = parseISODate(p.startDate);
+          if (!d || !s) return false;
+          const off = diffDays(s, d);
+          return off >= 0 && off <= 1;
+        });
+      });
+      if (spottingDates.size >= 4 || nonBleedStartSpotting.length >= 3) {
+        insights.push({
+          id: 'warning_frequent_spotting',
+          category: 'clinical_warning',
+          titleEn: `Frequent spotting logged (${spottingDates.size} days)`,
+          titleFa: `لکه‌بینی مکرر ثبت شده (${toPersianDigits(spottingDates.size)} روز)`,
+          bodyEn: `Spotting was logged on ${spottingDates.size} separate days. If this is new or recurring for you, it may be best to consult a healthcare professional.`,
+          bodyFa: `در ${toPersianDigits(spottingDates.size)} روز مجزا لکه‌بینی ثبت شده است. اگر این الگو برای شما تکراری است، بهتر است با پزشک مشورت کنی.`,
+          evidenceCount: spottingDates.size,
+        });
+      }
     }
   }
 
